@@ -113,6 +113,11 @@ import org.spotube.spotube.core.ui.misc.SkeletonTree
 import org.spotube.spotube.core.navigation.NavigationCommands
 import org.spotube.spotube.core.navigation.Routes
 import org.spotube.spotube.modules.shell.ConnectStatusBanner
+import org.spotube.spotube.modules.update.AppUpdateBanner
+import org.spotube.spotube.modules.update.AppUpdateDialog
+import org.spotube.spotube.modules.update.AppUpdateService
+import org.spotube.spotube.AppBuildInfo
+import org.spotube.spotube.openUrlInBrowser
 import org.spotube.spotube.resources.iconsax.IconsaxSoundTwotone
 import org.spotube.spotube.getPlatform
 import org.spotube.spotube.modules.shell.LocalAppShellBottomInset
@@ -134,6 +139,9 @@ private const val SHOW_HEADER_SUPPORT_HEART = false
 fun HomeScreen(viewModel: HomeScreenViewModel) {
     val navigationCommands = koinInject<NavigationCommands>()
     val settingsRepository = koinInject<SettingsRepository>()
+    val appUpdateService = koinInject<AppUpdateService>()
+    val availableAppUpdate by appUpdateService.availableUpdate.collectAsStateWithLifecycle()
+    var showUpdateDialog by remember { mutableStateOf(false) }
     val openSupport = LocalSupportPrompt.current
     val scope = rememberCoroutineScope()
     val isDark = !isLightAppearance()
@@ -242,6 +250,33 @@ fun HomeScreen(viewModel: HomeScreenViewModel) {
                 onOpenRemote = { navigationCommands.navigateTo(Routes.RemoteControl) },
                 onOpenJam = { navigationCommands.navigateTo(Routes.Jam) }
             )
+        }
+        AppUpdateBanner(
+            update = availableAppUpdate,
+            onOpenDetails = { showUpdateDialog = true },
+            onUpdate = {
+                runCatching { openUrlInBrowser("${AppBuildInfo.REPOSITORY_URL}/releases") }
+            },
+            onDismiss = {
+                showUpdateDialog = false
+                appUpdateService.dismissUpdate()
+            }
+        )
+        if (showUpdateDialog) {
+            availableAppUpdate?.let { update ->
+                AppUpdateDialog(
+                    update = update,
+                    onDismiss = { showUpdateDialog = false },
+                    onIgnore = {
+                        showUpdateDialog = false
+                        appUpdateService.ignoreUpdate()
+                    },
+                    onUpdate = {
+                        showUpdateDialog = false
+                        runCatching { openUrlInBrowser("${AppBuildInfo.REPOSITORY_URL}/releases") }
+                    }
+                )
+            }
         }
         Box(
             modifier = Modifier

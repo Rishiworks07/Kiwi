@@ -53,8 +53,6 @@ import org.spotube.spotube.modules.support.LocalSupportPrompt
 import org.spotube.spotube.modules.support.SupportDialog
 import org.spotube.spotube.modules.support.donationOptions
 import org.spotube.spotube.modules.support.SupportReminderIntervalMillis
-import org.spotube.spotube.modules.update.AppUpdateDialog
-import org.spotube.spotube.modules.update.AppUpdateService
 import org.spotube.spotube.modules.plugin.components.PluginPermissionDialog
 import org.spotube.spotube.modules.update.PluginUpdateDialog
 import org.spotube.spotube.modules.update.PluginUpdateService
@@ -172,11 +170,9 @@ fun App(
     } else {
         emptyMap()
     }
-    val appUpdateService: AppUpdateService = koinInject()
     val pluginUpdateService: PluginUpdateService = koinInject()
     val themeUpdateService: ThemeUpdateService = koinInject()
     val availableThemeUpdate by themeUpdateService.prompt.collectAsStateWithLifecycle()
-    val availableAppUpdate by appUpdateService.availableUpdate.collectAsStateWithLifecycle()
     val availablePluginUpdate by pluginUpdateService.availableUpdate.collectAsStateWithLifecycle()
     val pluginPermissionReview by pluginUpdateService.permissionReview.collectAsStateWithLifecycle()
 
@@ -275,16 +271,6 @@ fun App(
                 }
                 content()
                 PluginTutorialOverlay(pluginTutorialController)
-                availableAppUpdate?.let { update ->
-                    AppUpdateDialog(
-                        update = update,
-                        onDismiss = appUpdateService::dismissUpdate,
-                        onIgnore = appUpdateService::ignoreUpdate,
-                        onUpdate = {
-                            runCatching { openUrlInBrowser("${AppBuildInfo.REPOSITORY_URL}/releases") }
-                            appUpdateService.dismissUpdate()
-                        })
-                }
                 availablePluginUpdate?.let { update ->
                     PluginUpdateDialog(
                         update = update,

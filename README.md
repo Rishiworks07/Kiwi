@@ -1,129 +1,140 @@
 <div align="center">
+  <img src="composeApp/icons/stable/icon.png" width="112" alt="KIWI app icon">
+
   <h1>KIWI</h1>
 
   <p>
-    A cross-platform extensible open-source music streaming client.<br>
-    Bring your own music metadata, playlists, and audio sources with plugins.
+    <strong>A modern, plugin-powered music player for Android, iOS, and Desktop.</strong><br>
+    Clean light &amp; dark design, dedicated Group Jam sync, local library playback, synced lyrics, and zero telemetry.
   </p>
 
-  <a href="https://github.com/Rishiworks07/Kiwi/releases">Releases</a> ·
-  <a href="https://github.com/Rishiworks07/Kiwi/issues">Issues</a> ·
-  <a href="PRIVACY_POLICY.md">Privacy Policy</a>
+  <p>
+    <a href="https://github.com/Rishiworks07/Kiwi/releases"><strong>Download Releases</strong></a>
+    &nbsp;&middot;&nbsp;
+    <a href="https://github.com/Rishiworks07/Kiwi/issues">Report an Issue</a>
+    &nbsp;&middot;&nbsp;
+    <a href="PRIVACY_POLICY.md">Privacy Policy</a>
+    &nbsp;&middot;&nbsp;
+    <a href="LICENSE">AGPL-3.0</a>
+  </p>
 </div>
 
 ---
 
-## Features
+## Why KIWI?
 
-- Plugin powered: supports custom music metadata and audio source plugins.
-- Cross-platform support across Android, iOS, and desktop (Linux, macOS, Windows).
-- Freely downloadable tracks with tagged metadata.
-- Time-synced lyrics regardless of plugin support.
-- Equalizer, crossfade, smart transitions, and loudness normalization.
-- Local media library with on-device playlists, albums, and artists.
-- Group Jam synchronized listening rooms (default server: `https://kiwi-jam-server.kiwimusic.workers.dev`, configurable in Settings → Group Jam).
-- Custom JSON theme engine with light and dark modes.
-- No telemetry, diagnostics, or tracking.
-- Open source under the AGPL-3.0-or-later License.
+KIWI brings a fresh, focused listening experience across mobile and desktop — combining extensible music plugins with refined UI design, reliable background playback, and its own real-time Group Jam infrastructure.
 
-## Download
+### What's built into KIWI
+- **Redesigned KIWI UI & Theme System** — crisp light and dark modes with KIWI green accents, a custom JSON theme engine, and an animated Sun ↔ Crescent Moon theme switcher right in the header.
+- **Custom Sonic Kiwi Turntable Identity** — unified adaptive Android icons, iOS dark/tinted icons, desktop icons, and notification artwork.
+- **Dedicated Group Jam Infrastructure** — listen together in real time using KIWI's own Cloudflare Workers room server (`https://kiwi-jam-server.kiwimusic.workers.dev`), with automatic migration from legacy defaults and full support for self-hosted URLs in **Settings → Group Jam**.
+- **Hardened Mobile Playback Reliability** — Android network wake lock, preserved playback state during queue updates, proper end-of-track transitions, and automatic retry/recovery on stream errors.
+- **Non-Intrusive Update Banner** — checks GitHub Releases daily and shows a subtle banner on Home linking straight to the latest release (tap the banner to read release notes or ignore a version).
+- **Decluttered First-Run & Settings** — streamlined onboarding and clean settings that hide optional integrations (Discord Rich Presence, donations) until configured.
 
-Download the latest builds from [GitHub Releases](https://github.com/Rishiworks07/Kiwi/releases).
+### Core Features
+- **Plugin-powered streaming** — bring your own metadata, playlists, and audio sources via community plugins.
+- **Local library** — browse and manage on-device tracks, folders, albums, artists, and local playlists.
+- **Audio controls** — 10-band ISO equalizer (with per-output profiles and saved presets), smart crossfade, silence trimming, and EBU R128 loudness normalization.
+- **Time-synced lyrics** — synchronized lyrics across platforms.
+- **Downloads & caching** — offline track downloads with embedded metadata tags.
+- **Cross-platform** — Android, iOS, Linux, macOS, and Windows from one Compose Multiplatform codebase.
+- **Privacy-first** — no ads, no analytics, no telemetry, and no account required by KIWI itself.
+
+---
+
+## Download & Updates
+
+Download the latest build for your platform from **[GitHub Releases](https://github.com/Rishiworks07/Kiwi/releases)**.
+
+- When a newer version is published, KIWI displays a compact **update banner** at the top of the Home screen.
+- Tap **Update** to open the release page and install the latest build, or tap the banner itself to view release notes first.
+- All Android release builds share a consistent signing key so updates install smoothly in place without losing your playlists or settings.
+
+---
+
+## Building from source
 
 <details>
-<summary>
-<h3 style="display: inline;">Building from source</h3>
-</summary>
-<hr/>
+<summary><strong>Click to expand build instructions</strong></summary>
 
-KIWI is a Compose Multiplatform app.
+KIWI is built with **Compose Multiplatform**, **Kotlin**, and **Rust**.
 
-### 1. Prerequisites
+### Prerequisites
+- **JDK 21** (Gradle daemon JDK and GraalVM are handled automatically)
+- **Rust** (`rustup` + `cargo`) for the native audio analysis library via [Gobley](https://gobley.dev)
+- **Android SDK** (for Android builds)
+- **Xcode + CocoaPods** on macOS (for iOS builds via `iosApp/iosApp.xcworkspace`)
+- **[ComposeNativeWebview](https://github.com/kdroidFilter/ComposeNativeWebview)** published to Maven Local if not already cached
+- **Linux runtime libraries (including VLC):**
 
-- **JDK 21** to run Gradle (the Gradle daemon JDK and GraalVM are provisioned automatically).
-- **Rust** (`rustup` + `cargo`), for the `composeApp` library built through [Gobley](https://gobley.dev).
-- **Android SDK**, only for Android builds.
-- **[ComposeNativeWebview](https://github.com/kdroidFilter/ComposeNativeWebview)**, if not cached locally; clone at the pinned commit and run `./gradlew publishToMavenLocal`.
-- **Linux only: runtime libraries, including VLC.** Needed to run the app, including `:composeApp:run`:
+  | Distro | Command |
+  | --- | --- |
+  | Debian / Ubuntu | `sudo apt-get install libvlc5 vlc-plugin-base libwebkit2gtk-4.1-0 libgtk-3-0 libasound2 libgl1 libxtst6 libxi6 libxrender1` |
+  | Fedora | `sudo dnf install vlc-libs webkit2gtk4.1 gtk3 alsa-lib mesa-libGL libXtst libXi libXrender` ([RPM Fusion](https://rpmfusion.org/Configuration) for `vlc-libs`) |
+  | Arch / CachyOS / Manjaro | `sudo pacman -S vlc webkit2gtk-4.1 gtk3 alsa-lib libglvnd libxtst libxi libxrender` |
+  | openSUSE | `sudo zypper install libvlc5 libwebkit2gtk-4_1-0 libgtk-3-0 libasound2 Mesa-libGL1 libXtst6 libXi6 libXrender1` |
 
-  | Distro                   | Command                                                                                                                                                          |
-  | ------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-  | Debian/Ubuntu            | `sudo apt-get install libvlc5 vlc-plugin-base libwebkit2gtk-4.1-0 libgtk-3-0 libasound2 libgl1 libxtst6 libxi6 libxrender1`                                      |
-  | Fedora                   | `sudo dnf install vlc-libs webkit2gtk4.1 gtk3 alsa-lib mesa-libGL libXtst libXi libXrender` (`vlc-libs` needs [RPM Fusion](https://rpmfusion.org/Configuration)) |
-  | Arch / CachyOS / Manjaro | `sudo pacman -S vlc webkit2gtk-4.1 gtk3 alsa-lib libglvnd libxtst libxi libxrender`                                                                              |
-  | openSUSE                 | `sudo zypper install libvlc5 libwebkit2gtk-4_1-0 libgtk-3-0 libasound2 Mesa-libGL1 libXtst6 libXi6 libXrender1`                                                  |
+### Run in development
 
-### 2. Run in development
-
-Desktop (JVM):
 ```bash
+# Desktop (JVM)
 ./gradlew :composeApp:run
-```
 
-Android debug APK:
-```bash
+# Android debug APK (use assembleNightlyDebug for nightly channel)
 ./gradlew :composeApp:assembleStableDebug
 ```
-> Use `./gradlew :composeApp:assembleNightlyDebug` for the nightly channel.
 
-### 3. Build the desktop app
+### Android release signing
 
-A native GraalVM build takes **about 10 minutes**, uses all CPU cores, and peaks at ~15 GB RAM.
-
-```bash
-./gradlew :composeApp:createGraalvmNativeDistributable
-```
-> Output folder: `composeApp/build/compose/binaries/main/graalvm-app/`
-
-Keep the `kiwi` binary next to the libraries it was built with; it loads them from its own folder.
-
-**Installers** (each OS builds only its own):
-
-| OS               | Command                                                                 |
-| ---------------- | ----------------------------------------------------------------------- |
-| Linux            | `./gradlew :composeApp:packageGraalvmDeb :composeApp:packageGraalvmRpm` |
-| Linux (AppImage) | `./gradlew :composeApp:packageGraalvmAppImage -PappImage=true`          |
-| Windows          | `./gradlew :composeApp:packageGraalvmExe` (or `packageGraalvmMsi`)      |
-| macOS            | `./gradlew :composeApp:packageGraalvmDmg`                               |
-
-> Add `-Pnightly=true` for the nightly channel (separate icons and name).
-
-### 4. Android release signing
-
-Configure `composeApp/local.properties` with your release keystore (never commit it):
+Add your release keystore details to `composeApp/local.properties` (never commit keystores or `local.properties`):
 
 ```properties
-release.signing.storeFile=/path/to/kiwi-release.jks
-release.signing.storePassword=...
-release.signing.keyAlias=...
-release.signing.keyPassword=...
+release.signing.storeFile=/absolute/path/to/kiwi-release.jks
+release.signing.storePassword=YOUR_STORE_PASSWORD
+release.signing.keyAlias=YOUR_KEY_ALIAS
+release.signing.keyPassword=YOUR_KEY_PASSWORD
 ```
 
-Then build:
+Then build the signed release APK or Play App Bundle:
+
 ```bash
 ./gradlew :composeApp:assembleStableRelease
+./gradlew :composeApp:bundleStableRelease
 ```
 
-### 5. Production vs development builds
+### Desktop native builds
 
-Production mode turns on automatically for `package*`, `create*`, `notarize*`, and `nativeImageCompile` tasks. Force it with `-Pproduction=true|false`.
+Native GraalVM builds take ~10 minutes, use all CPU cores, and peak around ~15 GB RAM.
 
-| Area        | Development            | Production                                                                                                               |
-| ----------- | ---------------------- | ------------------------------------------------------------------------------------------------------------------------ |
-| Rust lib    | fast `debug` profile   | `release` with LTO and stripping                                                                                         |
-| Desktop app | hot-reloadable JVM app | size-optimized (`-Os`) GraalVM native image                                                                              |
-| Native libs | all                    | host OS/CPU only; Skia loaded from `lib/`                                                                                |
+```bash
+# App directory
+./gradlew :composeApp:createGraalvmNativeDistributable
+
+# Platform installers (each OS builds its own)
+./gradlew :composeApp:packageGraalvmDeb :composeApp:packageGraalvmRpm
+./gradlew :composeApp:packageGraalvmAppImage -PappImage=true
+./gradlew :composeApp:packageGraalvmExe
+./gradlew :composeApp:packageGraalvmDmg
+```
+
+Output is written under `composeApp/build/compose/binaries/main/`. Keep the `kiwi` binary next to its bundled libraries.
+
+### Group Jam integration tests
+
+```bash
+JAM_TEST_URL=http://127.0.0.1:8787 ./gradlew :composeApp:jvmTest \
+  --tests "org.spotube.spotube.core.jam.*" \
+  --tests "org.spotube.spotube.modules.jam.*"
+```
 
 </details>
 
-## Credits & Attribution
+---
 
-KIWI is based on [Spotube](https://github.com/team-spotube/spotube), originally created by Kingkor Roy Tirtho and Spotube Contributors, and built on:
+## Credits & License
 
-- [Kotlin Multiplatform](https://kotlinlang.org/docs/multiplatform.html) & [Compose Multiplatform](https://www.jetbrains.com/compose-multiplatform/)
-- [Koin](https://insert-koin.io/docs/reference/koin-mp/kmp), [Ktor](https://ktor.io/docs/client-create-multiplatform-application.html), and [DataStore](https://developer.android.com/kotlin/multiplatform/datastore)
-- [Nucleus](https://github.com/kdroidFilter/Nucleus), [ComposeNativeWebview](https://github.com/kdroidFilter/ComposeNativeWebview), [Gobley](https://gobley.dev), [vlcj](https://github.com/caprica/vlcj), and [Zipline](https://github.com/cashapp/zipline)
+KIWI builds upon the open-source foundation of [Spotube](https://github.com/team-spotube/spotube) by Kingkor Roy Tirtho and Spotube Contributors, keeping its plugin system and core engine open while evolving the interface, Group Jam infrastructure, and mobile playback experience.
 
-## License
-
-KIWI is open source and licensed under the [AGPL-3.0-or-later](/LICENSE) License.
+Licensed under the **[GNU Affero General Public License v3.0 or later (AGPL-3.0-or-later)](LICENSE)**.
