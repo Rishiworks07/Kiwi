@@ -1,0 +1,21 @@
+{
+  "mcpServers": {
+    "compose-hot-reload": {
+      "command": "./gradlew",
+      "args": [
+        "--no-daemon",
+        "--quiet",
+        "--console=plain",
+        "hotMcpServer"
+      ]
+    },
+    "studio": {
+      "url": "http://127.0.0.1:64342/stream",
+      "type": "http"
+    },
+    "notion": {
+      "url": "https://mcp.notion.com/mcp",
+      "type": "http"
+    }
+  }
+}
