@@ -1,10 +1,10 @@
 [Desktop Entry]
 Type=Application
-Name=Spotube
+Name=KIWI
 GenericName=Music Player
 Comment=Open source, plugin powered music streaming client
-Exec=spotube %U
-Icon=org.spotube.spotube
+Exec=kiwi %U
+Icon=org.kiwi.music
 Terminal=false
 Categories=AudioVideo;Audio;Music;Player;
 Keywords=music;streaming;player;audio;lyrics;playlist;

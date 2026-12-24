@@ -19,6 +19,7 @@ package org.spotube.spotube.modules.settings.sections
 
 import androidx.compose.foundation.lazy.LazyListScope
 import spotube.composeapp.generated.resources.*
+import org.spotube.spotube.core.discord.DiscordRpcService
 import org.spotube.spotube.modules.settings.SettingsViewModel
 import org.spotube.spotube.modules.settings.UserSettings
 import org.spotube.spotube.modules.settings.components.SwitchSettingCard
@@ -35,8 +36,8 @@ internal fun LazyListScope.desktopSection(
         settingsSectionHeader(Res.string.settings_section_desktop)
     }
     settingsSectionCard(
-        items = listOf(
-            {
+        items = buildList {
+            add {
                 SwitchSettingCard(
                     title = stringResource(Res.string.settings_desktop_minimize_title),
                     subtitle = stringResource(Res.string.settings_desktop_minimize_subtitle),
@@ -53,25 +54,28 @@ internal fun LazyListScope.desktopSection(
                         }
                     }
                 )
-            },
-            {
-                SwitchSettingCard(
-                    title = stringResource(Res.string.settings_desktop_discord_title),
-                    subtitle = stringResource(Res.string.settings_desktop_discord_subtitle),
-                    icon = {
-                        SettingsItemIcon(
-                            Iconsax.LineDiscord,
-                            stringResource(Res.string.settings_desktop_discord_title)
-                        )
-                    },
-                    checked = settings.discordRichPresence,
-                    onCheckedChange = { enabled ->
-                        settingsViewModel.updateSettings {
-                            copy(discordRichPresence = enabled)
+            }
+            if (DiscordRpcService.isConfigured) {
+                add {
+                    SwitchSettingCard(
+                        title = stringResource(Res.string.settings_desktop_discord_title),
+                        subtitle = stringResource(Res.string.settings_desktop_discord_subtitle),
+                        icon = {
+                            SettingsItemIcon(
+                                Iconsax.LineDiscord,
+                                stringResource(Res.string.settings_desktop_discord_title)
+                            )
+                        },
+                        checked = settings.discordRichPresence,
+                        onCheckedChange = { enabled ->
+                            settingsViewModel.updateSettings {
+                                copy(discordRichPresence = enabled)
+                            }
                         }
-                    }
-                )
-            })
+                    )
+                }
+            }
+        }
     )
 }
 

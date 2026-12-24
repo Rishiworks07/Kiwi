@@ -36,13 +36,18 @@ class DiscordRpcService(
     private val audioPlayer: AudioPlayerInterface,
     private val settingsProvider: SettingsProvider) : KoinComponent, AutoCloseable {
 
+    companion object {
+        // Set your own Discord Developer Application ID for KIWI to enable Rich Presence.
+        internal const val DISCORD_CLIENT_ID = ""
+        internal val isConfigured: Boolean
+            get() = DISCORD_CLIENT_ID.isNotBlank()
+    }
+
     private val logger by injectLogger<DiscordRpcService>()
 
     private val scope = CoroutineScope(Dispatchers.IO + SupervisorJob())
     private var observerJob: Job? = null
 
-    // Set your own Discord Developer Application ID for KIWI to enable Rich Presence.
-    private val clientId = ""
     private var rpcClient: DiscordRpcClient? = null
     private var lastConnectionAttempt: Long = 0
     private var connectionFailed: Boolean = false
@@ -70,7 +75,7 @@ class DiscordRpcService(
     }
 
     private fun handleStateChange(state: DiscordRpcState) {
-        if (clientId.isBlank() || !state.enabled) {
+        if (!isConfigured || !state.enabled) {
             disconnectClient()
             return
         }
@@ -107,7 +112,7 @@ class DiscordRpcService(
     }
 
     private fun ensureConnected() {
-        if (clientId.isBlank()) return
+        if (!isConfigured) return
         val client = rpcClient
         if (client != null) {
             try {
@@ -135,7 +140,7 @@ class DiscordRpcService(
 
         lastConnectionAttempt = now
         try {
-            val newClient = DiscordRpcClient(clientId)
+            val newClient = DiscordRpcClient(DISCORD_CLIENT_ID)
             newClient.connect()
             rpcClient = newClient
             connectionFailed = false
