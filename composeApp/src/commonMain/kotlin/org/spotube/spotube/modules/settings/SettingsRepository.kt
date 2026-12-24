@@ -17,6 +17,8 @@
 
 package org.spotube.spotube.modules.settings
 
+import androidx.datastore.preferences.core.MutablePreferences
+import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
@@ -44,68 +46,90 @@ interface UserSettingsStore : UserSettingsSource {
 
 class SettingsRepository(private val database: Database) : UserSettingsStore {
     companion object {
-        private val SETTINGS_KEY = stringPreferencesKey("user_settings")
-        private val KIWI_UI_MIGRATED_KEY = booleanPreferencesKey("kiwi_ui_v1_applied")
+        internal val SETTINGS_KEY = stringPreferencesKey("user_settings")
+        internal val KIWI_UI_MIGRATED_KEY = booleanPreferencesKey("kiwi_ui_v1_applied")
+        internal val KIWI_JAM_SERVER_MIGRATED_KEY = booleanPreferencesKey("kiwi_jam_server_v1_migrated")
+        internal const val LEGACY_UPSTREAM_JAM_SERVER_URL = "https://jam.spotube.cc"
 
         /**
          * Lenient so settings written by older builds (which stored `accentColor` /
          * `surfaceTheme` instead of the Millennium `palette`) still decode, and so a
          * missing field falls back to its default.
          */
-        private val settingsJson = Json {
+        internal val settingsJson = Json {
             ignoreUnknownKeys = true
             encodeDefaults = true
+        }
+
+        internal val defaultAppSettings = UserSettings(
+            theme = Theme.LIGHT,
+            selectedThemeId = BuiltInThemes.KIWI_ID
+        )
+
+        internal fun applyPendingMigrations(
+            settings: UserSettings,
+            uiMigrated: Boolean,
+            jamServerMigrated: Boolean
+        ): UserSettings {
+            var result = settings
+            if (!uiMigrated && result.selectedThemeId == null) {
+                result = result.copy(theme = Theme.LIGHT, selectedThemeId = BuiltInThemes.KIWI_ID)
+            }
+            if (!jamServerMigrated) {
+                val trimmed = result.jamServerUrl.trim().trimEnd('/')
+                if (trimmed.isEmpty() || trimmed.equals(LEGACY_UPSTREAM_JAM_SERVER_URL, ignoreCase = true)) {
+                    result = result.copy(jamServerUrl = DEFAULT_JAM_SERVER_URL)
+                }
+            }
+            return result
+        }
+
+        internal fun migratePreferences(prefs: MutablePreferences) {
+            val uiMigrated = prefs[KIWI_UI_MIGRATED_KEY] == true
+            val jamServerMigrated = prefs[KIWI_JAM_SERVER_MIGRATED_KEY] == true
+            if (uiMigrated && jamServerMigrated) return
+
+            val existing = prefs[SETTINGS_KEY]?.let {
+                runCatching { settingsJson.decodeFromString<UserSettings>(it) }.getOrNull()
+            }
+            val migrated = if (existing == null) {
+                defaultAppSettings
+            } else {
+                applyPendingMigrations(existing, uiMigrated, jamServerMigrated)
+            }
+            prefs[SETTINGS_KEY] = settingsJson.encodeToString(migrated)
+            prefs[KIWI_UI_MIGRATED_KEY] = true
+            prefs[KIWI_JAM_SERVER_MIGRATED_KEY] = true
+        }
+
+        internal fun decodePreferences(prefs: Preferences): UserSettings {
+            val json = prefs[SETTINGS_KEY] ?: return defaultAppSettings
+            val decoded = settingsJson.decodeFromString<UserSettings>(json)
+            return applyPendingMigrations(
+                decoded,
+                uiMigrated = prefs[KIWI_UI_MIGRATED_KEY] == true,
+                jamServerMigrated = prefs[KIWI_JAM_SERVER_MIGRATED_KEY] == true
+            )
         }
     }
 
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
-    private val defaultAppSettings = UserSettings(
-        theme = Theme.LIGHT,
-        selectedThemeId = BuiltInThemes.KIWI_ID
-    )
-
     init {
-        // Apply the KIWI bright theme once for both fresh installs and profiles carried over
-        // from earlier builds with no explicit theme selected; user changes afterward stick.
+        // Apply one-time KIWI defaults (bright theme and KIWI's Jam server) for fresh installs
+        // and upgrades carried over from earlier builds; explicit user changes afterward stick.
         scope.launch {
-            database.settingsDataStore.edit { prefs ->
-                if (prefs[KIWI_UI_MIGRATED_KEY] != true) {
-                    val existing = prefs[SETTINGS_KEY]?.let {
-                        runCatching { settingsJson.decodeFromString<UserSettings>(it) }.getOrNull()
-                    }
-                    val migrated = when {
-                        existing == null -> defaultAppSettings
-                        existing.selectedThemeId == null -> existing.copy(
-                            theme = Theme.LIGHT,
-                            selectedThemeId = BuiltInThemes.KIWI_ID
-                        )
-                        else -> existing
-                    }
-                    prefs[SETTINGS_KEY] = settingsJson.encodeToString(migrated)
-                    prefs[KIWI_UI_MIGRATED_KEY] = true
-                }
-            }
+            database.settingsDataStore.edit(::migratePreferences)
         }
     }
 
-    override val userSettings: StateFlow<UserSettings> = database.settingsDataStore.data.map { prefs ->
-        val json = prefs[SETTINGS_KEY]
-        if (json != null) {
-            val decoded = settingsJson.decodeFromString<UserSettings>(json as String)
-            if (prefs[KIWI_UI_MIGRATED_KEY] != true && decoded.selectedThemeId == null) {
-                decoded.copy(theme = Theme.LIGHT, selectedThemeId = BuiltInThemes.KIWI_ID)
-            } else {
-                decoded
-            }
-        } else {
-            defaultAppSettings
-        }
-    }.stateIn(
-        scope,
-        started = SharingStarted.Eagerly,
-        initialValue = defaultAppSettings
-    )
+    override val userSettings: StateFlow<UserSettings> = database.settingsDataStore.data
+        .map(::decodePreferences)
+        .stateIn(
+            scope,
+            started = SharingStarted.Eagerly,
+            initialValue = defaultAppSettings
+        )
 
     override suspend fun updateSettings(newSettings: UserSettings) {
         database.settingsDataStore.edit { prefs ->
@@ -113,9 +137,6 @@ class SettingsRepository(private val database: Database) : UserSettingsStore {
         }
     }
 
-    suspend fun getCurrentSettings(): UserSettings {
-        val preferences = database.settingsDataStore.data.first()
-        val storedJson = preferences[SETTINGS_KEY] ?: return defaultAppSettings
-        return settingsJson.decodeFromString<UserSettings>(storedJson)
-    }
+    suspend fun getCurrentSettings(): UserSettings =
+        decodePreferences(database.settingsDataStore.data.first())
 }
