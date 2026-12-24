@@ -72,6 +72,7 @@ import org.spotube.spotube.modules.settings.sections.downloadsSection
 import org.spotube.spotube.modules.settings.sections.languageRegionSection
 import org.spotube.spotube.modules.settings.sections.playbackSection
 import org.spotube.spotube.modules.settings.sections.supportSection
+import org.spotube.spotube.modules.support.donationOptions
 import org.spotube.spotube.modules.settings.sections.SettingsPageTitle
 import org.spotube.spotube.modules.settings.sections.updatesSection
 import org.spotube.spotube.modules.shell.LocalAppShellBottomInset
@@ -167,7 +168,10 @@ private fun SettingsPane(
             platformType == PlatformType.MacOS
 
     val tabs = remember(isDesktopPlatform) {
-        SettingsTab.entries.filter { it != SettingsTab.Desktop || isDesktopPlatform }
+        SettingsTab.entries.filter {
+            (it != SettingsTab.Desktop || isDesktopPlatform) &&
+                (it != SettingsTab.Support || donationOptions.isNotEmpty())
+        }
     }
     var selectedIndex by rememberSaveable { mutableStateOf(0) }
     val selectedTab = tabs.getOrElse(selectedIndex) { tabs.first() }

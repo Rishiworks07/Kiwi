@@ -17,6 +17,7 @@
 
 package org.spotube.spotube.modules.settings
 
+import org.spotube.spotube.AppBuildInfo
 import org.spotube.spotube.core.network.github.GitHubRateLimitedException
 import org.spotube.spotube.core.network.github.isGitHubAssetUrl
 
@@ -195,8 +196,7 @@ data class ThemeStoreUiState(
 )
 
 private const val MILLENNIUM_ID = BuiltInThemes.MILLENNIUM_ID
-private const val MILLENNIUM_REPO = "https://github.com/team-spotube/millennium"
-private const val SPOTUBE_REPO = "https://github.com/team-spotube/spotube"
+private const val KIWI_REPO = AppBuildInfo.REPOSITORY_URL
 
 
 /** The theme id to treat as selected: unknown, removed and older `builtin:blue/orange/lime` ids all mean Millennium. */
@@ -499,7 +499,7 @@ class ThemeStoreViewModel(
     private suspend fun millenniumCard(selectedId: String, palette: MillenniumPalette) = ThemeCardUi(
         id = MILLENNIUM_ID, name = "", version = null, author = "KIWI Team", description = null, logo = null,
         isMillennium = true, swatchColor = palette.accentHex(), selected = MILLENNIUM_ID == selectedId,
-        repository = MILLENNIUM_REPO, bugs = "$MILLENNIUM_REPO/issues", homepage = null, contact = null,
+        repository = KIWI_REPO, bugs = "$KIWI_REPO/issues", homepage = null, contact = null,
         license = "AGPL-3.0", licenseText = null, fontFiles = 0, icons = 0, problems = emptyList(),
         parameters = listOf(
             ThemeParamUi(
@@ -528,7 +528,7 @@ class ThemeStoreViewModel(
     private fun kiwiCard(selectedId: String, overrides: Map<String, String>) = ThemeCardUi(
         id = BuiltInThemes.KIWI_ID, name = "", version = null, author = "KIWI Team", description = null, logo = null,
         isKiwi = true, swatchColor = "#269E45", selected = BuiltInThemes.KIWI_ID == selectedId,
-        repository = SPOTUBE_REPO, bugs = "$SPOTUBE_REPO/issues", homepage = null, contact = null,
+        repository = KIWI_REPO, bugs = "$KIWI_REPO/issues", homepage = null, contact = null,
         license = "AGPL-3.0", licenseText = null, fontFiles = 0, icons = 0, problems = emptyList(),
         parameters = parameterUis(BuiltInThemes.KIWI_ID, themes.kiwi.doc, overrides),
         hasCustomParameters = overrides.keys.any { it.startsWith("${BuiltInThemes.KIWI_ID}.") },
@@ -537,7 +537,7 @@ class ThemeStoreViewModel(
     private fun modernCard(selectedId: String, overrides: Map<String, String>) = ThemeCardUi(
         id = BuiltInThemes.MODERN_ID, name = "", version = null, author = "KIWI Team", description = null, logo = null,
         isModern = true, selected = BuiltInThemes.MODERN_ID == selectedId,
-        repository = SPOTUBE_REPO, bugs = "$SPOTUBE_REPO/issues", homepage = null, contact = null,
+        repository = KIWI_REPO, bugs = "$KIWI_REPO/issues", homepage = null, contact = null,
         license = "AGPL-3.0", licenseText = null, fontFiles = 0, icons = 0, problems = emptyList(),
         parameters = parameterUis(BuiltInThemes.MODERN_ID, themes.modern.doc, overrides),
         hasCustomParameters = overrides.keys.any { it.startsWith("${BuiltInThemes.MODERN_ID}.") },

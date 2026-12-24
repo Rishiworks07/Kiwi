@@ -52,6 +52,7 @@ import org.spotube.spotube.modules.settings.sections.playbackSection
 import org.spotube.spotube.modules.settings.sections.pluginsSection
 import org.spotube.spotube.modules.settings.sections.supportSection
 import org.spotube.spotube.modules.settings.sections.updatesSection
+import org.spotube.spotube.modules.support.donationOptions
 import org.spotube.spotube.modules.shell.LocalAppShellBottomInset
 import org.jetbrains.compose.resources.stringResource
 import org.koin.compose.koinInject
@@ -156,9 +157,11 @@ private fun CompactSettingsContent(
                         settings = settings,
                         settingsViewModel = settingsViewModel)
                 }
-                supportSection(
-                    settings = settings,
-                    settingsViewModel = settingsViewModel)
+                if (donationOptions.isNotEmpty()) {
+                    supportSection(
+                        settings = settings,
+                        settingsViewModel = settingsViewModel)
+                }
                 updatesSection(
                     settings = settings,
                     settingsViewModel = settingsViewModel)

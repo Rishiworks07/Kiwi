@@ -82,8 +82,8 @@ val isProductionBuild = providers.gradleProperty("production").map { it.toBoolea
     }
 )
 val targetName = "KIWI"
-val homePageUrl = "https://spotube.org"
-val repositoryUrl = "https://github.com/team-spotube/spotube"
+val homePageUrl = "https://github.com/Rishiworks07/Kiwi"
+val repositoryUrl = "https://github.com/Rishiworks07/Kiwi"
 val appVersionName = if (betaNumber != null) "$version-beta.$betaNumber" else version
 val appBuildNumber = if (isNightly) nightlyBuildNumber else buildNumber
 val appRepositoryUrl = repositoryUrl

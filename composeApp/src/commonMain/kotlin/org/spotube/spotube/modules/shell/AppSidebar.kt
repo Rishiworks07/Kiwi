@@ -62,6 +62,7 @@ import org.spotube.spotube.core.ui.theming.AppTheme
 import org.spotube.spotube.modules.library.LibraryState
 import org.spotube.spotube.modules.library.LibraryTab
 import org.spotube.spotube.modules.support.LocalSupportPrompt
+import org.spotube.spotube.modules.support.donationOptions
 import org.spotube.spotube.resources.iconsax.Iconsax
 import org.spotube.spotube.resources.iconsax.IconsaxHeart2
 import org.spotube.spotube.resources.iconsax.IconsaxSetting2
@@ -185,13 +186,15 @@ fun AppSidebar(
             contentPadding = PaddingValues(horizontal = 6.dp, vertical = 4.dp),
             contentSpacing = 2.dp
         ) {
-            val supportLabel = stringResource(Res.string.support_button_label)
-            MillenniumSidebarItem(
-                label = supportLabel,
-                onClick = { openSupport() },
-                contentDescription = supportLabel,
-                icon = Iconsax.IconsaxHeart2
-            )
+            if (donationOptions.isNotEmpty()) {
+                val supportLabel = stringResource(Res.string.support_button_label)
+                MillenniumSidebarItem(
+                    label = supportLabel,
+                    onClick = { openSupport() },
+                    contentDescription = supportLabel,
+                    icon = Iconsax.IconsaxHeart2
+                )
+            }
             MillenniumSidebarItem(
                 label = stringResource(Res.string.settings_screen_title),
                 onClick = { navigator.navigate(Routes.Settings) },

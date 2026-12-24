@@ -153,19 +153,19 @@ private fun WelcomeStepSwitcher(
         tabs = labels.indices.toList(),
         modifier = modifier,
         tabLabel = { labels[it] }) { index ->
-        when (index) {
-            0 -> BrandingPage(contentPadding = pagePadding)
+        when (welcomeSteps[index]) {
+            WelcomeStep.Welcome -> BrandingPage(contentPadding = pagePadding)
 
-            1 -> DonationPage(
+            WelcomeStep.Support -> DonationPage(
                 donations = state.donations,
                 onDonate = viewModel::openDonation,
                 contentPadding = pagePadding)
 
-            2 -> AppearancePage()
+            WelcomeStep.Appearance -> AppearancePage()
 
-            3 -> PluginsPage()
+            WelcomeStep.Plugins -> PluginsPage()
 
-            else -> HowItWorksPage(contentPadding = pagePadding)
+            WelcomeStep.Guide -> HowItWorksPage(contentPadding = pagePadding)
         }
     }
 }

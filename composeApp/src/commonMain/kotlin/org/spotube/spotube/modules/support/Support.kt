@@ -38,10 +38,6 @@ import androidx.compose.ui.unit.dp
 import com.composeunstyled.Text
 import org.spotube.spotube.core.ui.theming.AppTheme
 import org.spotube.spotube.openUrlInBrowser
-import org.spotube.spotube.resources.iconsax.BrandBuyMeACoffee
-import org.spotube.spotube.resources.iconsax.BrandOpencollective
-import org.spotube.spotube.resources.iconsax.BrandPatreon
-import org.spotube.spotube.resources.iconsax.Iconsax
 import org.jetbrains.compose.resources.StringResource
 import org.jetbrains.compose.resources.stringResource
 import org.spotube.millennium.composables.MillenniumButton
@@ -53,12 +49,6 @@ import spotube.composeapp.generated.resources.support_dialog_dismiss
 import spotube.composeapp.generated.resources.support_dialog_message
 import spotube.composeapp.generated.resources.support_dialog_reminder_hint
 import spotube.composeapp.generated.resources.support_dialog_title
-import spotube.composeapp.generated.resources.welcome_donate_bmac_subtitle
-import spotube.composeapp.generated.resources.welcome_donate_bmac_title
-import spotube.composeapp.generated.resources.welcome_donate_opencollective_subtitle
-import spotube.composeapp.generated.resources.welcome_donate_opencollective_title
-import spotube.composeapp.generated.resources.welcome_donate_patreon_subtitle
-import spotube.composeapp.generated.resources.welcome_donate_patreon_title
 
 /** A single donation destination offered across the app. */
 data class DonationOption(
@@ -68,26 +58,11 @@ data class DonationOption(
     val url: String,
     val icon: ImageVector)
 
-/** The donation destinations shown in onboarding, settings and the support prompt. */
-val donationOptions: List<DonationOption> = listOf(
-    DonationOption(
-        id = "patreon",
-        title = Res.string.welcome_donate_patreon_title,
-        subtitle = Res.string.welcome_donate_patreon_subtitle,
-        url = "https://patreon.com/krtirtho",
-        icon = Iconsax.BrandPatreon),
-    DonationOption(
-        id = "buymeacoffee",
-        title = Res.string.welcome_donate_bmac_title,
-        subtitle = Res.string.welcome_donate_bmac_subtitle,
-        url = "https://www.buymeacoffee.com/krtirtho",
-        icon = Iconsax.BrandBuyMeACoffee),
-    DonationOption(
-        id = "opencollective",
-        title = Res.string.welcome_donate_opencollective_title,
-        subtitle = Res.string.welcome_donate_opencollective_subtitle,
-        url = "https://opencollective.com/spotube",
-        icon = Iconsax.BrandOpencollective))
+/**
+ * The donation destinations shown in onboarding, settings and the support prompt.
+ * Left empty until KIWI has its own funding URLs (re-enables Support UI automatically when populated).
+ */
+val donationOptions: List<DonationOption> = emptyList()
 
 /** Minimum time between two automatic support reminders. */
 const val SupportReminderIntervalMillis: Long = 7L * 24 * 60 * 60 * 1000

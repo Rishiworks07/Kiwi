@@ -41,7 +41,8 @@ class DiscordRpcService(
     private val scope = CoroutineScope(Dispatchers.IO + SupervisorJob())
     private var observerJob: Job? = null
 
-    private val clientId = "1176718791388975124"
+    // Set your own Discord Developer Application ID for KIWI to enable Rich Presence.
+    private val clientId = ""
     private var rpcClient: DiscordRpcClient? = null
     private var lastConnectionAttempt: Long = 0
     private var connectionFailed: Boolean = false
@@ -69,7 +70,7 @@ class DiscordRpcService(
     }
 
     private fun handleStateChange(state: DiscordRpcState) {
-        if (!state.enabled) {
+        if (clientId.isBlank() || !state.enabled) {
             disconnectClient()
             return
         }
@@ -106,6 +107,7 @@ class DiscordRpcService(
     }
 
     private fun ensureConnected() {
+        if (clientId.isBlank()) return
         val client = rpcClient
         if (client != null) {
             try {

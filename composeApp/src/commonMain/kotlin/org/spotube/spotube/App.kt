@@ -51,6 +51,7 @@ import org.spotube.spotube.modules.settings.UserSettings
 import org.spotube.spotube.modules.shell.AppShell
 import org.spotube.spotube.modules.support.LocalSupportPrompt
 import org.spotube.spotube.modules.support.SupportDialog
+import org.spotube.spotube.modules.support.donationOptions
 import org.spotube.spotube.modules.support.SupportReminderIntervalMillis
 import org.spotube.spotube.modules.update.AppUpdateDialog
 import org.spotube.spotube.modules.update.AppUpdateService
@@ -190,7 +191,7 @@ fun App(
     // out in Settings. The first eligible launch after onboarding only records the baseline, so
     // the prompt never appears right after the onboarding donation page.
     LaunchedEffect(showOnboarding) {
-        if (showOnboarding) return@LaunchedEffect
+        if (showOnboarding || donationOptions.isEmpty()) return@LaunchedEffect
         // Read the persisted value rather than the collected state, whose initial value is the
         // default (0) until DataStore has emitted once.
         val current = settingsRepository.getCurrentSettings()
@@ -233,8 +234,10 @@ fun App(
         SpotubeTheme(settings = userSettings, precompiled = precompiledTheme, liveContext = themeContext) {
             CompositionLocalProvider(
                 LocalSupportPrompt provides {
-                    supportDialogIsReminder = false
-                    showSupportDialog = true
+                    if (donationOptions.isNotEmpty()) {
+                        supportDialogIsReminder = false
+                        showSupportDialog = true
+                    }
                 },
                 LocalPluginTutorialController provides pluginTutorialController,
             ) {
@@ -278,7 +281,7 @@ fun App(
                         onDismiss = appUpdateService::dismissUpdate,
                         onIgnore = appUpdateService::ignoreUpdate,
                         onUpdate = {
-                            runCatching { openUrlInBrowser("https://spotube.org/downloads/") }
+                            runCatching { openUrlInBrowser("${AppBuildInfo.REPOSITORY_URL}/releases") }
                             appUpdateService.dismissUpdate()
                         })
                 }
@@ -309,10 +312,12 @@ fun App(
                         isConfirming = review.isInstalling,
                         onDismiss = pluginUpdateService::dismissPermissionReview)
                 }
-                SupportDialog(
-                    visible = showSupportDialog,
-                    onDismissRequest = { showSupportDialog = false },
-                    isReminder = supportDialogIsReminder)
+                if (donationOptions.isNotEmpty()) {
+                    SupportDialog(
+                        visible = showSupportDialog,
+                        onDismissRequest = { showSupportDialog = false },
+                        isReminder = supportDialogIsReminder)
+                }
             }
         }
     }

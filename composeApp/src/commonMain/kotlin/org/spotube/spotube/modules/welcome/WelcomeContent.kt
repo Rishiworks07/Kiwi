@@ -18,6 +18,7 @@
 package org.spotube.spotube.modules.welcome
 
 import org.jetbrains.compose.resources.StringResource
+import org.spotube.spotube.modules.support.donationOptions
 import spotube.composeapp.generated.resources.Res
 import spotube.composeapp.generated.resources.settings_section_appearance
 import spotube.composeapp.generated.resources.welcome_get_started
@@ -28,18 +29,38 @@ import spotube.composeapp.generated.resources.welcome_step_plugins
 import spotube.composeapp.generated.resources.welcome_step_support
 import spotube.composeapp.generated.resources.welcome_step_welcome
 
-/** Order matches the 5 onboarding pages. */
-internal val welcomePrimaryLabels: List<StringResource> = listOf(
-    Res.string.welcome_lets_go,
-    Res.string.welcome_next,
-    Res.string.welcome_next,
-    Res.string.welcome_next,
-    Res.string.welcome_get_started)
+internal enum class WelcomeStep {
+    Welcome,
+    Support,
+    Appearance,
+    Plugins,
+    Guide,
+}
 
-/** Short labels for the step switcher. Order matches the 5 onboarding pages. */
-internal val welcomeStepLabels: List<StringResource> = listOf(
-    Res.string.welcome_step_welcome,
-    Res.string.welcome_step_support,
-    Res.string.settings_section_appearance,
-    Res.string.welcome_step_plugins,
-    Res.string.welcome_step_guide)
+/** Onboarding steps in display order; skips Support when no donation links are configured. */
+internal val welcomeSteps: List<WelcomeStep> = buildList {
+    add(WelcomeStep.Welcome)
+    if (donationOptions.isNotEmpty()) add(WelcomeStep.Support)
+    add(WelcomeStep.Appearance)
+    add(WelcomeStep.Plugins)
+    add(WelcomeStep.Guide)
+}
+
+internal val welcomePrimaryLabels: List<StringResource> = welcomeSteps.map { step ->
+    when (step) {
+        WelcomeStep.Welcome -> Res.string.welcome_lets_go
+        WelcomeStep.Guide -> Res.string.welcome_get_started
+        else -> Res.string.welcome_next
+    }
+}
+
+/** Short labels for the step switcher. */
+internal val welcomeStepLabels: List<StringResource> = welcomeSteps.map { step ->
+    when (step) {
+        WelcomeStep.Welcome -> Res.string.welcome_step_welcome
+        WelcomeStep.Support -> Res.string.welcome_step_support
+        WelcomeStep.Appearance -> Res.string.settings_section_appearance
+        WelcomeStep.Plugins -> Res.string.welcome_step_plugins
+        WelcomeStep.Guide -> Res.string.welcome_step_guide
+    }
+}
