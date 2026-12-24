@@ -134,7 +134,7 @@ fun UserSettings.downloadFolderPath(paths: Paths): String =
     }
 
 /** The public Group Jam room server. */
-const val DEFAULT_JAM_SERVER_URL = "https://jam.spotube.cc"
+const val DEFAULT_JAM_SERVER_URL = "https://kiwi-jam-server.kiwimusic.workers.dev"
 
 /** Whether [url] can be a room server address (http(s), or ws(s) for self-hosters). */
 internal fun isJamServerUrl(url: String): Boolean =
