@@ -86,6 +86,9 @@ import org.spotube.spotube.modules.lyrics.LyricsViewModel
 import org.spotube.spotube.modules.playlist.AddTracksToPlaylistViewModel
 import org.spotube.spotube.modules.playlist.PlaylistRepository
 import org.spotube.spotube.modules.playlist.PlaylistViewModel
+import org.spotube.spotube.modules.podcast.PodcastDetailViewModel
+import org.spotube.spotube.modules.podcast.PodcastRepository
+import org.spotube.spotube.modules.podcast.PodcastsViewModel
 import org.spotube.spotube.modules.plugin.AudioPluginSource
 import org.spotube.spotube.modules.plugin.PluginManager
 import org.spotube.spotube.modules.plugin.PluginProvider
@@ -320,6 +323,20 @@ val sharedModules = module {
 
     // Lyrics
     viewModelOf(::LyricsViewModel)
+
+    // Podcasts
+    single { PodcastRepository(get<Database>().podcastsDataStore, get()) }
+    viewModelOf(::PodcastsViewModel)
+    viewModel { (feedUrl: String, title: String, artworkUrl: String, author: String) ->
+        PodcastDetailViewModel(
+            feedUrl = feedUrl,
+            initialTitle = title,
+            initialArtworkUrl = artworkUrl,
+            initialAuthor = author,
+            repository = get(),
+            audioPlayerQueue = get(),
+        )
+    }
 
     // Local playback proxy server
     single {

@@ -34,6 +34,7 @@ import org.spotube.spotube.core.remote.RemoteCollectionType
 import org.spotube.spotube.core.remote.RemotePlaybackController
 import org.spotube.spotube.core.share.ShareService
 import org.spotube.spotube.core.ui.component.cards.PlayableCard
+import org.spotube.spotube.core.ui.misc.cleanDisplayText
 import org.spotube.spotube.resources.iconsax.Iconsax
 import org.spotube.spotube.resources.iconsax.IconsaxShare
 import org.jetbrains.compose.resources.stringResource
@@ -68,7 +69,7 @@ fun AlbumCard(
 
     PlayableCard(
         title = album.title,
-        subtitle = album.description
+        subtitle = album.description?.let(::cleanDisplayText)?.ifBlank { null }
             ?: "${album.albumType} • ${album.artists.joinToString { it.name }}",
         imageURL = album.thumbnails.firstOrNull()?.url,
         isPlaying = currentCollectionEntry?.id == album.id,

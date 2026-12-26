@@ -21,6 +21,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import org.spotube.spotube.resources.iconsax.Iconsax
 import org.spotube.spotube.resources.iconsax.IconsaxCd
 import org.spotube.spotube.resources.iconsax.IconsaxDirectboxReceive
+import org.spotube.spotube.resources.iconsax.IconsaxHeadphone
 import org.spotube.spotube.resources.iconsax.IconsaxMusicDashboard
 import org.spotube.spotube.resources.iconsax.IconsaxMusicLibrary
 import org.spotube.spotube.resources.iconsax.User
@@ -32,7 +33,8 @@ enum class LibraryTab(val icon: ImageVector) {
     Albums(Iconsax.IconsaxCd),
     Artists(Iconsax.User),
     LocalTracks(Iconsax.IconsaxMusicLibrary),
-    Downloads(Iconsax.IconsaxDirectboxReceive);
+    Downloads(Iconsax.IconsaxDirectboxReceive),
+    Podcasts(Iconsax.IconsaxHeadphone);
 
     val titleResource: StringResource
         get() = when (this) {
@@ -41,6 +43,7 @@ enum class LibraryTab(val icon: ImageVector) {
             Artists -> Res.string.library_tab_artists
             LocalTracks -> Res.string.library_tab_local_tracks
             Downloads -> Res.string.library_tab_downloads
+            Podcasts -> Res.string.library_tab_podcasts
         }
 
     val filterPlaceholder: StringResource
@@ -50,5 +53,6 @@ enum class LibraryTab(val icon: ImageVector) {
             Artists -> Res.string.library_filter_artists
             LocalTracks -> Res.string.library_filter_local_tracks
             Downloads -> Res.string.search_filter_placeholder
+            Podcasts -> Res.string.library_filter_podcasts
         }
 }

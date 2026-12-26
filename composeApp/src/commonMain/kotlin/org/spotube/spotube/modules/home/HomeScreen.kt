@@ -110,6 +110,7 @@ import org.spotube.spotube.core.ui.component.VerticalScrollbar
 import org.spotube.spotube.core.ui.component.cards.PlayableCard
 import org.spotube.spotube.core.ui.component.dragScrollable
 import org.spotube.spotube.core.ui.misc.SkeletonTree
+import org.spotube.spotube.core.ui.misc.cleanDisplayText
 import org.spotube.spotube.core.navigation.NavigationCommands
 import org.spotube.spotube.core.navigation.Routes
 import org.spotube.spotube.modules.shell.ConnectStatusBanner
@@ -488,13 +489,16 @@ private fun HomeSection(
         modifier = modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(header.spacing)
     ) {
-        if (!subtitle.isNullOrEmpty()) Text(
-            text = subtitle.uppercase(),
+        val cleanedSubtitle = subtitle?.let(::cleanDisplayText)?.takeIf { it.isNotEmpty() }
+        if (cleanedSubtitle != null) Text(
+            text = cleanedSubtitle.uppercase(),
             style = header.subtitleStyle.copy(
                 color = AppTheme.colors.primary,
                 fontWeight = FontWeight.SemiBold,
                 letterSpacing = 0.06.em
             ),
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
             modifier = Modifier.padding(horizontal = header.horizontalPadding)
         )
         Text(
@@ -552,18 +556,22 @@ private fun HomeCircularSpotlightCard(
         is MetadataBrowseItem.Track -> stringResource(Res.string.media_track)
         else -> stringResource(Res.string.media_browser_featured)
     }.uppercase()
-    val title = when (item) {
-        is MetadataBrowseItem.Album -> item.data.title
-        is MetadataBrowseItem.Playlist -> item.data.title
-        is MetadataBrowseItem.Track -> item.data.title
-        else -> ""
-    }
-    val subtitle = when (item) {
-        is MetadataBrowseItem.Album -> item.data.artists.joinToString { it.name }
-        is MetadataBrowseItem.Playlist -> item.data.owner?.displayName ?: item.data.owner?.username.orEmpty()
-        is MetadataBrowseItem.Track -> item.data.artists.joinToString { it.name }
-        else -> ""
-    }
+    val title = cleanDisplayText(
+        when (item) {
+            is MetadataBrowseItem.Album -> item.data.title
+            is MetadataBrowseItem.Playlist -> item.data.title
+            is MetadataBrowseItem.Track -> item.data.title
+            else -> ""
+        }
+    )
+    val subtitle = cleanDisplayText(
+        when (item) {
+            is MetadataBrowseItem.Album -> item.data.artists.joinToString { it.name }
+            is MetadataBrowseItem.Playlist -> item.data.owner?.displayName ?: item.data.owner?.username.orEmpty()
+            is MetadataBrowseItem.Track -> item.data.artists.joinToString { it.name }
+            else -> ""
+        }
+    )
     val openItem: () -> Unit = {
         when (item) {
             is MetadataBrowseItem.Album -> navigationCommands.navigateTo(Routes.Album(item.data.id))

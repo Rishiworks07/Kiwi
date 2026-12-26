@@ -94,11 +94,12 @@ class LibraryState : ViewModel() {
         tabDisplayState,
         localRefreshing
     ) { (tab, query), searching, creating, (modes, filters), refreshing ->
+        val supportsToolbarFilter = tab != LibraryTab.Downloads && tab != LibraryTab.Podcasts
         LibraryToolbarUiState(
             currentTab = tab,
-            searchMode = tab != LibraryTab.Downloads && (searching || query.isNotEmpty()),
+            searchMode = supportsToolbarFilter && (searching || query.isNotEmpty()),
             searchState = searchStates.getValue(tab),
-            canFilter = tab != LibraryTab.Downloads,
+            canFilter = supportsToolbarFilter,
             canCreatePlaylist = tab == LibraryTab.Playlists,
             canRefresh = tab == LibraryTab.LocalTracks,
             isRefreshing = tab == LibraryTab.LocalTracks && refreshing,
@@ -122,11 +123,13 @@ class LibraryState : ViewModel() {
     fun onTabSelected(tab: LibraryTab) {
         currentTab.value = tab
         createPlaylistVisible.value = false
-        if (tab == LibraryTab.Downloads) searchMode.value = false
+        if (tab == LibraryTab.Downloads || tab == LibraryTab.Podcasts) searchMode.value = false
     }
 
     fun openSearch() {
-        if (currentTab.value != LibraryTab.Downloads) searchMode.value = true
+        if (currentTab.value != LibraryTab.Downloads && currentTab.value != LibraryTab.Podcasts) {
+            searchMode.value = true
+        }
     }
 
     fun closeSearch() {

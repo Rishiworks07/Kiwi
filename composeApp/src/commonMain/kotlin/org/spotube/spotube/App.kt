@@ -66,6 +66,7 @@ import org.spotube.spotube.modules.tutorial.PluginTutorialOverlay
 import org.spotube.spotube.resources.iconsax.Iconsax
 import org.spotube.spotube.resources.iconsax.IconsaxCd
 import org.spotube.spotube.resources.iconsax.IconsaxDirectboxReceive
+import org.spotube.spotube.resources.iconsax.IconsaxHeadphone
 import org.spotube.spotube.resources.iconsax.IconsaxHome
 import org.spotube.spotube.resources.iconsax.IconsaxMirrorScreenRegular
 import org.spotube.spotube.resources.iconsax.IconsaxMusicDashboard
@@ -87,6 +88,7 @@ import spotube.composeapp.generated.resources.library_tab_artists
 import spotube.composeapp.generated.resources.library_tab_downloads
 import spotube.composeapp.generated.resources.library_tab_local_tracks
 import spotube.composeapp.generated.resources.library_tab_playlists
+import spotube.composeapp.generated.resources.library_tab_podcasts
 import spotube.composeapp.generated.resources.library_toolbar_compact_title
 import spotube.composeapp.generated.resources.nav_devices
 import spotube.composeapp.generated.resources.nav_group_connect
@@ -122,7 +124,8 @@ val sidebarTabs = tabs + listOf(
                 LibraryTab.Playlists
             ),
             NavigationItem.Tab(Res.string.library_tab_albums, Iconsax.IconsaxCd, Routes.Library, LibraryTab.Albums),
-            NavigationItem.Tab(Res.string.library_tab_artists, Iconsax.User, Routes.Library, LibraryTab.Artists)
+            NavigationItem.Tab(Res.string.library_tab_artists, Iconsax.User, Routes.Library, LibraryTab.Artists),
+            NavigationItem.Tab(Res.string.library_tab_podcasts, Iconsax.IconsaxHeadphone, Routes.Library, LibraryTab.Podcasts)
         )
     ),
     NavigationItem.Group(
