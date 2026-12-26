@@ -119,6 +119,16 @@ class Database(val paths: Paths) {
         )
     }
 
+    /**
+     * User-subscribed podcasts (RSS feed metadata and artwork URLs). Small JSON document
+     * rebuildable only with user input, capped like the other caches.
+     */
+    val podcastsDataStore: DataStore<Preferences> by lazy {
+        PreferenceDataStoreFactory.createWithPath(
+            produceFile = { dropIfOversized("${paths.getApplicationDataDirPath()}/kiwi_podcasts.preferences_pb".toPath()) }
+        )
+    }
+
     val windowStateDataStore: DataStore<Preferences> by lazy {
         PreferenceDataStoreFactory.createWithPath(
             produceFile = { "${paths.getApplicationDataDirPath()}/kiwi_window.preferences_pb".toPath() }
@@ -161,5 +171,6 @@ object DatabaseKeys {
     val LOCAL_MEDIA_LAST_SCAN_AT_KEY = longPreferencesKey("local_media_last_scan_at")
     val LOCAL_PLAYLISTS_STATE_KEY = stringPreferencesKey("local_playlists_state")
     val LOCAL_SAVED_COLLECTIONS_STATE_KEY = stringPreferencesKey("local_saved_collections_state")
+    val PODCASTS_STATE_KEY = stringPreferencesKey("podcasts_state")
     val WINDOW_STATE_KEY = stringPreferencesKey("window_state")
 }

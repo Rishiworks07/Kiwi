@@ -37,10 +37,12 @@
     <string name="library_tab_artists">Artists</string>
     <string name="library_tab_local_tracks">Local Tracks</string>
     <string name="library_tab_downloads">Downloads</string>
+    <string name="library_tab_podcasts">Podcasts</string>
     <string name="library_filter_playlists">Search playlists…</string>
     <string name="library_filter_albums">Search albums…</string>
     <string name="library_filter_artists">Search artists…</string>
     <string name="library_filter_local_tracks">Search folders or tracks…</string>
+    <string name="library_filter_podcasts">Search podcasts or paste RSS URL…</string>
     <string name="library_action_search">Filter library</string>
     <string name="library_action_close_search">Close filter</string>
     <string name="library_action_create_playlist">Create playlist</string>
@@ -1478,4 +1480,25 @@
 
     <string name="theme_toggle_switch_to_dark">Switch to dark theme</string>
     <string name="theme_toggle_switch_to_light">Switch to light theme</string>
+
+    <!-- Podcasts -->
+    <string name="podcasts_search_placeholder">Search podcasts or paste RSS feed URL…</string>
+    <string name="podcasts_search_action">Search</string>
+    <string name="podcasts_subscriptions_title">Subscribed</string>
+    <string name="podcasts_results_title">Results</string>
+    <string name="podcasts_empty_title">Discover Podcasts</string>
+    <string name="podcasts_empty_subtitle">Search by name or paste any RSS feed URL to listen ad-free and subscribe on this device.</string>
+    <string name="podcasts_no_results">No podcasts found for “%1$s”</string>
+    <string name="podcasts_search_error">Couldn’t search podcasts. Check your connection and try again.</string>
+    <string name="podcasts_subscribe">Subscribe</string>
+    <string name="podcasts_subscribed">Subscribed</string>
+    <string name="podcasts_unsubscribe">Unsubscribe</string>
+    <string name="podcasts_episodes_title">Episodes</string>
+    <string name="podcasts_no_episodes">No playable episodes found in this feed.</string>
+    <string name="podcasts_load_error">Couldn’t load podcast feed.</string>
+    <string name="podcasts_retry">Retry</string>
+    <string name="podcasts_open_feed">Open feed</string>
+    <string name="podcasts_play_episode">Play episode</string>
+    <string name="podcasts_add_to_queue">Add to queue</string>
+    <string name="podcasts_added_to_queue">Added “%1$s” to queue</string>
 </resources>

@@ -77,6 +77,7 @@ import org.spotube.spotube.modules.library.local_tracks.LibraryLocalTracksViewMo
 import org.spotube.spotube.modules.library.local_tracks.BrowserFileActionButtons
 import org.spotube.spotube.modules.library.local_tracks.BrowserFileActionLabel
 import org.spotube.spotube.modules.library.playlist.LibraryPlaylistsScreen
+import org.spotube.spotube.modules.podcast.PodcastsScreen
 import org.spotube.spotube.modules.shell.AppShellViewModel
 import org.spotube.spotube.resources.iconsax.Iconsax
 import org.spotube.spotube.resources.iconsax.IconsaxAddSquare
@@ -213,6 +214,7 @@ fun LibraryScreen(libraryState: LibraryState = koinInject()) {
                         topBarHidden = inCompactLocalFolder
                     )
                     LibraryTab.Downloads -> DownloadsScreen()
+                    LibraryTab.Podcasts -> PodcastsScreen()
                 }
             }
         }

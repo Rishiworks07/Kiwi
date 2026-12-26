@@ -23,6 +23,7 @@ import org.spotube.spotube.core.audioplayer.AudioPlayerInterface
 import org.spotube.spotube.core.audioplayer.AudioPlayerQueue
 import org.spotube.spotube.core.audioplayer.PlayerState
 import org.spotube.spotube.core.audioplayer.QueueEntry
+import org.spotube.spotube.modules.podcast.isPodcastTrackId
 import org.spotube.spotube.core.di.injectLogger
 import org.spotube.spotube.modules.plugin.ScrobblePluginSource
 import kotlinx.coroutines.CancellationException
@@ -80,7 +81,7 @@ class ScrobbleManager(
 
     private fun onPlaybackSnapshot(snapshot: PlaybackSnapshot) {
         val entry = snapshot.entry
-        if (entry == null) {
+        if (entry == null || (entry is QueueEntry.StreamingTrack && isPodcastTrackId(entry.track.id))) {
             clearSession()
             return
         }

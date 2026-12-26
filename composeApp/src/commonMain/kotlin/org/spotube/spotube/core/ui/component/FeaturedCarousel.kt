@@ -93,10 +93,12 @@ import org.spotube.spotube.core.ui.coverflow.Coverflow
 import org.spotube.spotube.core.ui.coverflow.CoverflowParams
 import org.spotube.spotube.core.ui.coverflow.rememberCoverflowState
 import org.spotube.spotube.resources.iconsax.Iconsax
+import org.spotube.spotube.resources.iconsax.IconsaxMusic
 import org.spotube.spotube.resources.iconsax.IconsaxPause
 import org.spotube.spotube.resources.iconsax.IconsaxPlay
 import org.spotube.spotube.resources.iconsax.IconsaxPlayCircle
 import org.spotube.spotube.resources.iconsax.Play
+import org.spotube.spotube.core.ui.misc.cleanDisplayText
 import kotlinx.coroutines.launch
 import org.koin.compose.koinInject
 import org.jetbrains.compose.resources.stringResource
@@ -173,21 +175,25 @@ private fun FeaturedCarouselCard(
         else -> stringResource(Res.string.media_browser_featured)
     }.uppercase()
 
-    val title = when (item) {
-        is MetadataBrowseItem.Album -> item.data.title
-        is MetadataBrowseItem.Playlist -> item.data.title
-        is MetadataBrowseItem.Track -> item.data.title
-        else -> ""
-    }
+    val title = cleanDisplayText(
+        when (item) {
+            is MetadataBrowseItem.Album -> item.data.title
+            is MetadataBrowseItem.Playlist -> item.data.title
+            is MetadataBrowseItem.Track -> item.data.title
+            else -> ""
+        }
+    )
 
-    val subtitle = when (item) {
-        is MetadataBrowseItem.Album -> item.data.artists.joinToString { it.name }
-        is MetadataBrowseItem.Playlist -> item.data.owner?.displayName ?: item.data.owner?.username
-        ?: stringResource(Res.string.media_playlist)
+    val subtitle = cleanDisplayText(
+        when (item) {
+            is MetadataBrowseItem.Album -> item.data.artists.joinToString { it.name }
+            is MetadataBrowseItem.Playlist -> item.data.owner?.displayName ?: item.data.owner?.username
+            ?: stringResource(Res.string.media_playlist)
 
-        is MetadataBrowseItem.Track -> item.data.artists.joinToString { it.name }
-        else -> ""
-    }
+            is MetadataBrowseItem.Track -> item.data.artists.joinToString { it.name }
+            else -> ""
+        }
+    )
 
     val buttonBlurStyle = remember(look.buttonBlur, look.buttonGlassTint) {
         HazeBlurStyle {
@@ -259,12 +265,28 @@ private fun FeaturedCarouselCard(
                 }
                 .hazeSource(hazeState)
         ) {
-            AsyncImage(
-                model = thumbnailUrl,
-                contentDescription = title,
-                modifier = Modifier.fillMaxSize(),
-                contentScale = ContentScale.Crop
-            )
+            if (!thumbnailUrl.isNullOrBlank()) {
+                AsyncImage(
+                    model = thumbnailUrl,
+                    contentDescription = title,
+                    modifier = Modifier.fillMaxSize(),
+                    contentScale = ContentScale.Crop
+                )
+            } else {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(AppTheme.colors.surfaceVariant),
+                    contentAlignment = Alignment.Center
+                ) {
+                    AppIcon(
+                        imageVector = Iconsax.IconsaxMusic,
+                        contentDescription = null,
+                        tint = AppTheme.colors.onSurfaceVariant,
+                        modifier = Modifier.size(40.dp)
+                    )
+                }
+            }
 
             Box(
                 modifier = Modifier

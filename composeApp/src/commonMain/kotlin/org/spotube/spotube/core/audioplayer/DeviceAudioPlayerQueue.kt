@@ -22,6 +22,7 @@ import org.spotube.spotube.core.di.injectLogger
 import org.spotube.spotube.modules.blacklist.BlacklistRepository
 import org.spotube.spotube.modules.library.local_tracks.media.LocalMediaCacheRepository
 import org.spotube.spotube.modules.plugin.PluginProvider
+import org.spotube.spotube.modules.podcast.isPodcastTrackId
 import org.spotube.spotube.modules.settings.SettingsProvider
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -469,6 +470,7 @@ class DeviceAudioPlayerQueue(
 
         val queue = queueFlow.value
         val streamingTracks = queue.filterIsInstance<QueueEntry.StreamingTrack>()
+            .filterNot { isPodcastTrackId(it.track.id) }
         if (streamingTracks.isEmpty()) return
 
         val seedTracks = if (streamingTracks.size <= 5) {

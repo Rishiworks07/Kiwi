@@ -36,6 +36,8 @@ import org.spotube.spotube.modules.library.local_tracks.LocalFolderScreen
 import org.spotube.spotube.modules.library.local_tracks.LocalFolderViewModel
 import org.spotube.spotube.modules.lyrics.LyricsScreen
 import org.spotube.spotube.modules.playlist.PlaylistScreen
+import org.spotube.spotube.modules.podcast.PodcastDetailScreen
+import org.spotube.spotube.modules.podcast.PodcastDetailViewModel
 import org.spotube.spotube.modules.plugin.PluginScreen
 import org.spotube.spotube.modules.plugin.guard.MetadataPluginGuard
 import org.spotube.spotube.modules.saved_tracks.SAVED_TRACKS_COLLECTION_ID
@@ -122,6 +124,14 @@ sealed interface Routes : NavKey {
 
     @Serializable
     data class LocalFolder(val folderPath: String) : Routes
+
+    @Serializable
+    data class PodcastShow(
+        val feedUrl: String,
+        val title: String = "",
+        val artworkUrl: String = "",
+        val author: String = "",
+    ) : Routes
 }
 
 @OptIn(KoinExperimentalAPI::class)
@@ -256,5 +266,14 @@ val navigationModule = module {
     }
     navigation<Routes.Welcome> {
         WelcomeScreen(viewModel = koinViewModel())
+    }
+    navigation<Routes.PodcastShow> {
+        PodcastDetailScreen(
+            viewModel = koinViewModel<PodcastDetailViewModel>(
+                key = it.feedUrl,
+                parameters = { parametersOf(it.feedUrl, it.title, it.artworkUrl, it.author) }
+            ),
+            navigationCommands = get(),
+        )
     }
 }

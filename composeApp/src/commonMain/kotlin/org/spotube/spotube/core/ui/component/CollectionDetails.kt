@@ -68,6 +68,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import coil3.compose.AsyncImage
 import org.spotube.spotube.core.ui.misc.TextWithShimmer
+import org.spotube.spotube.core.ui.misc.cleanDisplayText
 import org.spotube.spotube.core.ui.misc.shimmerApply
 import org.spotube.spotube.resources.iconsax.Iconsax
 import org.spotube.spotube.resources.iconsax.IconsaxAddSquare
@@ -361,9 +362,10 @@ fun CollectionDetails(
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis
                 )
-                if (description.isNotBlank()) {
+                val cleanedDescription = cleanDisplayText(description)
+                if (cleanedDescription.isNotBlank()) {
                     TextWithShimmer(
-                        text = description,
+                        text = cleanedDescription,
                         style = AppTheme.typography.bodySmall.copy(fontSize = 13.sp),
                         color = AppTheme.colors.onSurfaceVariant,
                         textAlign = TextAlign.Center,
