@@ -82,7 +82,8 @@ val isProductionBuild = providers.gradleProperty("production").map { it.toBoolea
     }
 )
 val targetName = "KIWI"
-val homePageUrl = "https://github.com/Rishiworks07/Kiwi"
+val homePageUrl = "https://kiwi.slateboard.online"
+val downloadPageUrl = "https://kiwi.slateboard.online/#download"
 val repositoryUrl = "https://github.com/Rishiworks07/Kiwi"
 val appVersionName = if (betaNumber != null) "$version-beta.$betaNumber" else version
 val appBuildNumber = if (isNightly) nightlyBuildNumber else buildNumber
@@ -142,6 +143,7 @@ val generateAppBuildInfo by tasks.registering(Copy::class) {
             "appBuildNumber" to appBuildNumber,
             "repositoryUrl" to appRepositoryUrl,
             "releasesApiUrl" to releasesApiUrl,
+            "downloadPageUrl" to downloadPageUrl,
         )
     )
     inputs.properties(
@@ -150,6 +152,7 @@ val generateAppBuildInfo by tasks.registering(Copy::class) {
             "appBuildNumber" to appBuildNumber,
             "repositoryUrl" to appRepositoryUrl,
             "releasesApiUrl" to releasesApiUrl,
+            "downloadPageUrl" to downloadPageUrl,
         )
     )
 }

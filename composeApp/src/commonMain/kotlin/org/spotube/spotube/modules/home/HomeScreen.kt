@@ -256,7 +256,7 @@ fun HomeScreen(viewModel: HomeScreenViewModel) {
             update = availableAppUpdate,
             onOpenDetails = { showUpdateDialog = true },
             onUpdate = {
-                runCatching { openUrlInBrowser("${AppBuildInfo.REPOSITORY_URL}/releases") }
+                runCatching { openUrlInBrowser(AppBuildInfo.DOWNLOAD_PAGE_URL) }
             },
             onDismiss = {
                 showUpdateDialog = false
@@ -274,7 +274,7 @@ fun HomeScreen(viewModel: HomeScreenViewModel) {
                     },
                     onUpdate = {
                         showUpdateDialog = false
-                        runCatching { openUrlInBrowser("${AppBuildInfo.REPOSITORY_URL}/releases") }
+                        runCatching { openUrlInBrowser(AppBuildInfo.DOWNLOAD_PAGE_URL) }
                     }
                 )
             }

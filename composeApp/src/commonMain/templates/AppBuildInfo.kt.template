@@ -22,4 +22,5 @@ internal object AppBuildInfo {
     const val BUILD_NUMBER = ${appBuildNumber}
     const val REPOSITORY_URL = "${repositoryUrl}"
     const val RELEASES_API_URL = "${releasesApiUrl}"
+    const val DOWNLOAD_PAGE_URL = "${downloadPageUrl}"
 }
