@@ -31,6 +31,7 @@ import androidx.compose.runtime.getValue
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import org.spotube.spotube.core.audioplayer.AudioPlayerQueue
 import org.spotube.spotube.core.audioplayer.QueueEntry
+import org.spotube.spotube.modules.podcast.isPodcastTrackId
 import org.spotube.spotube.modules.saved_tracks.SavedState
 import org.spotube.spotube.modules.saved_tracks.SavedTracksViewModel
 import org.spotube.spotube.modules.saved_tracks.rememberIsSavedTracks
@@ -49,7 +50,9 @@ fun PlayerHeartButton(
     nowPlaying: NowPlayingDisplay = koinInject()) {
     // The track the player shows, which a crossfade's first half keeps on the outgoing one.
     val currentQueueEntry by nowPlaying.entry.collectAsStateWithLifecycle()
-    val currentTrackId = (currentQueueEntry as? QueueEntry.StreamingTrack)?.track?.id
+    val currentTrackId = (currentQueueEntry as? QueueEntry.StreamingTrack)
+        ?.track?.id
+        ?.takeUnless(::isPodcastTrackId)
     val isSavedTrackState =
         rememberIsSavedTracks(trackIds = currentTrackId?.let { listOf(it) } ?: emptyList())
     val savedTrackIds by savedTracksViewModel.savedTrackIdsFlow.collectAsStateWithLifecycle()
