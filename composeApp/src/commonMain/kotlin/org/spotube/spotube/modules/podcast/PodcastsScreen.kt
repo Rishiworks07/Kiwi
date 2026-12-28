@@ -44,6 +44,7 @@ import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -92,6 +93,7 @@ fun PodcastsScreen(
     val bottomInset = LocalAppShellBottomInset.current
     val subscribedUrls = state.subscribedUrls
     val keyboardController = LocalSoftwareKeyboardController.current
+    val focusManager = LocalFocusManager.current
 
     Column(
         modifier = Modifier.fillMaxSize().padding(top = 8.dp),
@@ -115,6 +117,7 @@ fun PodcastsScreen(
                             (event.key == Key.Enter || event.key == Key.NumPadEnter)
                         ) {
                             keyboardController?.hide()
+                            focusManager.clearFocus()
                             viewModel.submit()
                             true
                         } else {
@@ -133,6 +136,7 @@ fun PodcastsScreen(
             MillenniumButton(
                 onClick = {
                     keyboardController?.hide()
+                    focusManager.clearFocus()
                     viewModel.submit()
                 },
                 loading = state.isSearching,

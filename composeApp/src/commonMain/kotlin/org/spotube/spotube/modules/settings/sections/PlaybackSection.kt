@@ -100,10 +100,6 @@ internal fun LazyListScope.playbackSection(
         add {
             SelectionSettingCard(
                 title = stringResource(Res.string.settings_streaming_quality_title),
-                subtitle = stringResource(
-                    Res.string.settings_subtitle_current,
-                    settings.streamingMusicQuality.displayLabel()
-                ),
                 icon = {
                     SettingsItemIcon(Iconsax.IconsaxVerticalSetting, stringResource(Res.string.settings_streaming_quality_title))
                 },
