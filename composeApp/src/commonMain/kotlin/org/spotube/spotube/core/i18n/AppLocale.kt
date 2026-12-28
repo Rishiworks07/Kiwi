@@ -25,6 +25,9 @@ import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.unit.LayoutDirection
 import org.spotube.spotube.modules.settings.SupportedLanguages
 
+/** Returns the OS/device ISO 3166-1 alpha-2 country code (e.g. "IN", "US"), or null if unavailable. */
+internal expect fun defaultSystemCountryCode(): String?
+
 /**
  * Points the platform locale (which Compose resources resolve strings from) at [languageTag],
  * or back to the system language when it is null, and returns the platform-specific

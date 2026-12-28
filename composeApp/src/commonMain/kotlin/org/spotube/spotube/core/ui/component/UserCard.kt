@@ -51,9 +51,7 @@ fun UserCard(
         title = user.displayName ?: user.username,
         subtitle = stringResource(Res.string.media_user),
         imageURL = user.thumbnails.firstOrNull()?.url,
-        onClick = {
-            // TODO: Route to user details screen.
-        },
+        onClick = null,
         modifier = modifier)
 }
 

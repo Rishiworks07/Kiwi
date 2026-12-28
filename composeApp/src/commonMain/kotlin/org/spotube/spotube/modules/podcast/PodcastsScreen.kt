@@ -39,6 +39,12 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -87,6 +93,7 @@ fun PodcastsScreen(
     val bottomInset = LocalAppShellBottomInset.current
     val subscribedUrls = state.subscribedUrls
     val keyboardController = LocalSoftwareKeyboardController.current
+    val focusManager = LocalFocusManager.current
 
     Column(
         modifier = Modifier.fillMaxSize().padding(top = 8.dp),
@@ -103,12 +110,25 @@ fun PodcastsScreen(
                 placeholder = stringResource(Res.string.podcasts_search_placeholder),
                 minimumHeight = 40.dp,
                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
-                modifier = Modifier.weight(1f),
+                modifier = Modifier
+                    .weight(1f)
+                    .onPreviewKeyEvent { event ->
+                        if (event.type == KeyEventType.KeyDown &&
+                            (event.key == Key.Enter || event.key == Key.NumPadEnter)
+                        ) {
+                            keyboardController?.hide()
+                            focusManager.clearFocus()
+                            viewModel.submit()
+                            true
+                        } else {
+                            false
+                        }
+                    },
             )
             if (state.query.isNotEmpty()) {
                 MillenniumIconButton(
                     icon = Iconsax.IconsaxCloseSquare,
-                    contentDescription = null,
+                    contentDescription = "Clear search",
                     onClick = viewModel::clearSearch,
                     style = MillenniumIconButtonStyle.Quiet,
                 )
@@ -116,6 +136,7 @@ fun PodcastsScreen(
             MillenniumButton(
                 onClick = {
                     keyboardController?.hide()
+                    focusManager.clearFocus()
                     viewModel.submit()
                 },
                 loading = state.isSearching,
@@ -350,7 +371,7 @@ private fun PodcastResultRow(
             }
             MillenniumButton(
                 onClick = onToggleSubscribe,
-                minSize = DpSize(0.dp, 34.dp),
+                minSize = DpSize(0.dp, 40.dp),
                 padding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
                 style = if (subscribed) MillenniumButtonStyle.Secondary else MillenniumButtonStyle.Primary,
             ) {

@@ -88,6 +88,7 @@ sealed interface LibraryPlaylistsState {
         val localItems: List<LocalPlaylist>
         val sourceFilter: LibrarySourceFilter
         val onlineAvailable: Boolean
+        val hasMetadataPlugin: Boolean
         val nextPagination: PaginationStrategy?
         val onlineError: String?
         val items: List<LibraryPlaylistEntry>
@@ -99,6 +100,7 @@ sealed interface LibraryPlaylistsState {
             override val localItems: List<LocalPlaylist> = emptyList(),
             override val sourceFilter: LibrarySourceFilter = LibrarySourceFilter.All,
             override val onlineAvailable: Boolean = true,
+            override val hasMetadataPlugin: Boolean = true,
             override val nextPagination: PaginationStrategy? = null,
             override val onlineError: String? = null
         ) : Data {
@@ -113,6 +115,7 @@ sealed interface LibraryPlaylistsState {
                 localItems = localItems,
                 sourceFilter = sourceFilter,
                 onlineAvailable = onlineAvailable,
+                hasMetadataPlugin = hasMetadataPlugin,
                 nextPagination = nextPagination,
                 onlineError = onlineError
             )
@@ -125,6 +128,7 @@ sealed interface LibraryPlaylistsState {
             override val localItems: List<LocalPlaylist> = emptyList(),
             override val sourceFilter: LibrarySourceFilter = LibrarySourceFilter.All,
             override val onlineAvailable: Boolean = true,
+            override val hasMetadataPlugin: Boolean = true,
             override val nextPagination: PaginationStrategy? = null,
             override val onlineError: String? = null
         ) : Data {
@@ -191,6 +195,7 @@ class LibraryPlaylistsViewModel(
 
     /** False while no metadata plugin is selected or it isn't logged in; drives the sign-in hint. */
     private val onlineAvailable = MutableStateFlow(false)
+    private val hasMetadataPlugin = MutableStateFlow(false)
 
     private val _importDialogState = MutableStateFlow<PlaylistImportDialogState?>(null)
     val importDialogState: StateFlow<PlaylistImportDialogState?> = _importDialogState.asStateFlow()
@@ -209,22 +214,30 @@ class LibraryPlaylistsViewModel(
         libraryState.queryFlow(LibraryTab.Playlists),
         libraryState.sourceFilterFlow(LibraryTab.Playlists),
         localPlaylistRepository.playlistsFlow,
-        combine(onlineAvailable, repository.localSavedPlaylistsFlow, ::Pair)
-    ) { state, query, sourceFilter, localPlaylists, (online, savedOnDevice) ->
+        combine(
+            combine(onlineAvailable, hasMetadataPlugin, ::Pair),
+            repository.localSavedPlaylistsFlow,
+            ::Pair
+        )
+    ) { state, query, sourceFilter, localPlaylists, onlineBundle ->
+        val (onlineState, savedOnDevice) = onlineBundle
+        val (online, hasPlugin) = onlineState
         when (state) {
             is LibraryPlaylistsState.Data.Loaded -> state.copy(
                 query = query,
                 savedOnDeviceItems = savedOnDevice,
                 localItems = localPlaylists,
                 sourceFilter = sourceFilter,
-                onlineAvailable = online
+                onlineAvailable = online,
+                hasMetadataPlugin = hasPlugin
             )
             is LibraryPlaylistsState.Data.LoadingMore -> state.copy(
                 query = query,
                 savedOnDeviceItems = savedOnDevice,
                 localItems = localPlaylists,
                 sourceFilter = sourceFilter,
-                onlineAvailable = online
+                onlineAvailable = online,
+                hasMetadataPlugin = hasPlugin
             )
             else -> state
         }
@@ -240,8 +253,9 @@ class LibraryPlaylistsViewModel(
                     .distinctUntilChanged(),
                 repository.savedPlaylistIdsFlow
             ) { _, _ -> }.collect {
-                onlineAvailable.value = repository.pluginManager.selectedMetadataPlugin.value
-                    ?.loggedInFlow?.value == true
+                val selectedPlugin = repository.pluginManager.selectedMetadataPlugin.value
+                hasMetadataPlugin.value = selectedPlugin != null
+                onlineAvailable.value = selectedPlugin?.loggedInFlow?.value == true
                 loadInitialData()
             }
         }

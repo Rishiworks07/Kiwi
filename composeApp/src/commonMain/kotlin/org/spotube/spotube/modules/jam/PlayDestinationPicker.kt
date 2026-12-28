@@ -17,17 +17,22 @@
 
 package org.spotube.spotube.modules.jam
 
-import org.spotube.millennium.composables.MillenniumAlertDialog
-import org.spotube.spotube.core.ui.theming.AppTheme
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
 import com.composeunstyled.Text
 import org.spotube.millennium.composables.MillenniumButton
 import org.spotube.millennium.composables.MillenniumButtonStyle
 import org.spotube.millennium.composables.MillenniumDialog
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Row
-
-import androidx.compose.runtime.Composable
-import androidx.compose.ui.unit.dp
+import org.spotube.millennium.composables.MillenniumDialogBody
+import org.spotube.millennium.composables.MillenniumDialogFooter
+import org.spotube.millennium.composables.MillenniumDialogHeader
+import org.spotube.millennium.composables.MillenniumDialogTitle
 import org.jetbrains.compose.resources.stringResource
 import spotube.composeapp.generated.resources.Res
 import spotube.composeapp.generated.resources.jam_destination_message
@@ -48,23 +53,39 @@ fun PlayDestinationPicker(
     onSuggestToJam: () -> Unit) {
     if (!visible) return
 
-    MillenniumAlertDialog(
+    MillenniumDialog(
         visible = true,
-        onDismissRequest = onDismiss,
-        title = { Text(stringResource(Res.string.jam_destination_title)) },
-        description = { Text(stringResource(Res.string.jam_destination_message)) }) {
-        MillenniumButton(
-            onClick = onDismiss,
-            style = MillenniumButtonStyle.Quiet) {
-            Text(stringResource(Res.string.common_cancel))
+        onDismissRequest = onDismiss
+    ) {
+        MillenniumDialogHeader {
+            MillenniumDialogTitle(
+                text = stringResource(Res.string.jam_destination_title)
+            )
         }
-        MillenniumButton(
-            onClick = onPlayLocally,
-            style = MillenniumButtonStyle.Secondary) {
-            Text(stringResource(Res.string.jam_destination_play_here))
+        MillenniumDialogBody {
+            Text(stringResource(Res.string.jam_destination_message))
         }
-        MillenniumButton(onClick = onSuggestToJam) {
-            Text(stringResource(Res.string.jam_destination_suggest))
+        MillenniumDialogFooter {
+            @OptIn(ExperimentalLayoutApi::class)
+            FlowRow(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                MillenniumButton(
+                    onClick = onDismiss,
+                    style = MillenniumButtonStyle.Quiet) {
+                    Text(stringResource(Res.string.common_cancel))
+                }
+                MillenniumButton(
+                    onClick = onPlayLocally,
+                    style = MillenniumButtonStyle.Secondary) {
+                    Text(stringResource(Res.string.jam_destination_play_here))
+                }
+                MillenniumButton(onClick = onSuggestToJam) {
+                    Text(stringResource(Res.string.jam_destination_suggest))
+                }
+            }
         }
     }
 }

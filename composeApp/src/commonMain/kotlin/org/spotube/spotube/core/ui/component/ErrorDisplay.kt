@@ -77,9 +77,11 @@ import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import compose.icons.FeatherIcons
 import compose.icons.feathericons.AlertCircle
+import compose.icons.feathericons.Check
 import compose.icons.feathericons.Copy
 import compose.icons.feathericons.Maximize2
 import compose.icons.feathericons.RefreshCw
+import kotlinx.coroutines.delay
 import org.jetbrains.compose.resources.stringResource
 import spotube.composeapp.generated.resources.*
 
@@ -154,15 +156,23 @@ fun ErrorDisplay(
 
                         Row(
                             horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                            var copied by remember { mutableStateOf(false) }
+                            LaunchedEffect(copied) {
+                                if (copied) {
+                                    delay(1_500L)
+                                    copied = false
+                                }
+                            }
                             MillenniumIconButton(
                                 onClick = {
                                     clipboardManager.setText(AnnotatedString(errorMessage))
+                                    copied = true
                                 },
                                 modifier = Modifier.size(look.detailsActionSize),
                                 style = MillenniumIconButtonStyle.Quiet) {
                                 AppIcon(
-                                    imageVector = FeatherIcons.Copy,
-                                    contentDescription = stringResource(Res.string.error_copy_to_clipboard),
+                                    imageVector = if (copied) FeatherIcons.Check else FeatherIcons.Copy,
+                                    contentDescription = if (copied) "Copied" else stringResource(Res.string.error_copy_to_clipboard),
                                     modifier = Modifier.size(look.detailsIconSize))
                             }
 
@@ -234,14 +244,22 @@ private fun ErrorLogDialog(
             MillenniumDialogTitle(
                 text = stringResource(Res.string.error_full_log_title),
                 textStyle = AppTheme.typography.titleMedium)
+            var copied by remember { mutableStateOf(false) }
+            LaunchedEffect(copied) {
+                if (copied) {
+                    delay(1_500L)
+                    copied = false
+                }
+            }
             MillenniumIconButton(
                 onClick = {
                     clipboardManager.setText(AnnotatedString(errorMessage))
+                    copied = true
                 },
                 style = MillenniumIconButtonStyle.Quiet) {
                 AppIcon(
-                    imageVector = FeatherIcons.Copy,
-                    contentDescription = stringResource(Res.string.error_copy_to_clipboard))
+                    imageVector = if (copied) FeatherIcons.Check else FeatherIcons.Copy,
+                    contentDescription = if (copied) "Copied" else stringResource(Res.string.error_copy_to_clipboard))
             }
             MillenniumDialogClose()
         }

@@ -25,6 +25,9 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import java.util.Locale
 
+internal actual fun defaultSystemCountryCode(): String? =
+    Resources.getSystem().configuration.locales[0]?.country?.takeIf { it.length == 2 }
+
 @Composable
 internal actual fun provideAppLocale(languageTag: String?): ProvidedValue<*> {
     // System resources are never touched by the override below, so they always report the

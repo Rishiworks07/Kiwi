@@ -121,10 +121,10 @@ internal fun PluginAbility.abilityIcon(): ImageVector = when (this) {
  * A vibrant, multi-hue gradient per ability, used by the Frutiger-Aero plugin tiles.
  */
 internal fun PluginAbility.aeroGradient(): List<Color> = when (this) {
-    PluginAbility.METADATA -> listOf(Color(0xFFA8E063), Color(0xFF56AB2F), Color(0xFF11998E))
-    PluginAbility.AUDIO -> listOf(Color(0xFF56CCF2), Color(0xFF2F80ED), Color(0xFF6A11CB))
-    PluginAbility.LYRICS -> listOf(Color(0xFFFFE259), Color(0xFFFFA751), Color(0xFFFF5E62))
-    PluginAbility.SCROBBLE -> listOf(Color(0xFFFF6FD8), Color(0xFF9D50BB), Color(0xFF3F0D7A))
+    PluginAbility.METADATA -> listOf(Color(0xFF2E7D32), Color(0xFF1B5E20), Color(0xFF0F766E))
+    PluginAbility.AUDIO -> listOf(Color(0xFF0284C7), Color(0xFF1D4ED8), Color(0xFF6A11CB))
+    PluginAbility.LYRICS -> listOf(Color(0xFFD97706), Color(0xFFEA580C), Color(0xFFC2410C))
+    PluginAbility.SCROBBLE -> listOf(Color(0xFFC026D3), Color(0xFF7E22CE), Color(0xFF3F0D7A))
 }
 
 @Composable

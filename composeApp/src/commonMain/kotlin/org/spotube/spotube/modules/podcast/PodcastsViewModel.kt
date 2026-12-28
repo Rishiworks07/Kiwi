@@ -30,9 +30,12 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import org.spotube.spotube.core.navigation.NavigationCommands
 import org.spotube.spotube.core.navigation.Routes
 
@@ -102,6 +105,8 @@ class PodcastsViewModel(
         initialValue = PodcastsUiState(),
     )
 
+    private val subscriptionMutex = Mutex()
+
     init {
         viewModelScope.launch {
             queryFlow
@@ -111,6 +116,8 @@ class PodcastsViewModel(
                         query.isEmpty() -> clearResults()
                         isSafeHttpUrl(query) -> {
                             searchJob?.cancel()
+                            searchResults.value = emptyList()
+                            lastSearchedQuery.value = ""
                             isSearching.value = false
                             hasError.value = false
                         }
@@ -151,11 +158,14 @@ class PodcastsViewModel(
 
     fun toggleSubscription(show: PodcastShow) {
         viewModelScope.launch {
-            val currentlySubscribed = uiState.value.subscriptions.any { it.feedUrl == show.feedUrl }
-            if (currentlySubscribed) {
-                repository.unsubscribe(show.feedUrl)
-            } else {
-                repository.subscribe(show)
+            subscriptionMutex.withLock {
+                val currentlySubscribed = repository.subscriptionsFlow.first()
+                    .any { it.feedUrl == show.feedUrl }
+                if (currentlySubscribed) {
+                    repository.unsubscribe(show.feedUrl)
+                } else {
+                    repository.subscribe(show)
+                }
             }
         }
     }

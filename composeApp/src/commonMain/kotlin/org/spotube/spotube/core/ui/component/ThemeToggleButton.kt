@@ -150,21 +150,26 @@ fun ThemeToggleButton(
     MillenniumTooltip(label) {
         Box(
             modifier = modifier
-                .scale(pressScale)
-                .size(width = trackWidth, height = trackHeight)
-                .clip(CircleShape)
-                .border(1.dp, lerp(dayBorder, nightBorder, progress), CircleShape)
-                .semantics {
-                    contentDescription = label
-                    stateDescription = stateLabel
-                    role = Role.Switch
-                }
+                .size(width = trackWidth, height = 48.dp)
                 .clickable(
                     interactionSource = interactionSource,
                     indication = null,
+                    role = Role.Switch,
                     onClick = onToggle
-                )
+                ),
+            contentAlignment = Alignment.Center
         ) {
+            Box(
+                modifier = Modifier
+                    .scale(pressScale)
+                    .size(width = trackWidth, height = trackHeight)
+                    .clip(CircleShape)
+                    .border(1.dp, lerp(dayBorder, nightBorder, progress), CircleShape)
+                    .semantics {
+                        contentDescription = label
+                        stateDescription = stateLabel
+                    }
+            ) {
             // Sky backdrop with drifting clouds (day), twinkling stars (night), and tap halo burst.
             Canvas(modifier = Modifier.fillMaxSize()) {
                 val top = lerp(daySkyTop, nightSkyTop, progress)
@@ -318,6 +323,7 @@ fun ThemeToggleButton(
                     )
                 }
             }
+        }
         }
     }
 }

@@ -377,7 +377,15 @@ val sharedModules = module {
     }
     singleOf(::AudioPlayerQueueRepository) { bind<QueueStateRepository>() }
     single<AudioPlayerQueue> {
-        DeviceAudioPlayerQueue(get(), get(), get(), get(), get())
+        val settingsProvider = get<SettingsProvider>()
+        DeviceAudioPlayerQueue(
+            get(), get(), get(), get(), get(),
+            activeProxyPort = {
+                get<LocalServer>().port.value
+                    ?: settingsProvider.settingsState.value?.playbackProxyServerPort
+                    ?: 14769
+            }
+        )
     }
 
     single { DiscordRpcService(get(), get()) } withOptions { createdAtStart() }

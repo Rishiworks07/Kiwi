@@ -193,15 +193,17 @@ class SavedTracksViewModel(
             val currentState = _state.value
             if (currentState is SavedTracksScreenState.Data.Loaded && currentState.nextPagination != null) {
                 _state.value = currentState.toLoadingMore()
-                runCatching {
+                try {
                     val result = repository.getSavedTracks(currentState.nextPagination)
                     _state.value = SavedTracksScreenState.Data.Loaded(
                         tracks = currentState.tracks + (result?.items ?: emptyList()),
                         nextPagination = result?.nextPagination,
                         totalCount = currentState.totalCount)
-                }.onFailure { e ->
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    throw e
+                } catch (e: Throwable) {
                     logger.e(e) { "Failed to load more tracks" }
-                    _state.value = SavedTracksScreenState.Error(e.message ?: getString(Res.string.common_unknown_error))
+                    _state.value = currentState
                 }
             }
         }

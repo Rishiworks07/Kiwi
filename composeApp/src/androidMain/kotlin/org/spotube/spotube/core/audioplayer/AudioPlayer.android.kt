@@ -528,14 +528,18 @@ actual class AudioPlayer actual constructor(context: Any) : AudioPlayerInterface
             val currentIndex = exoPlayer.currentMediaItemIndex
             val current = currentPlaylist.getOrNull(currentIndex) ?: return@withContext
 
-            val rest = if (enabled) {
-                originalPlaylist.filterNot { it.url == current.url }.shuffled()
-            } else {
-                originalPlaylist.filterNot { it.url == current.url }
+            val origIndex = originalPlaylist.indexOfFirst { it.url == current.url }
+            val restWithoutCurrent = originalPlaylist.toMutableList().apply {
+                if (origIndex >= 0) removeAt(origIndex)
             }
-            // Disabling restores original order around the current item.
-            val before = if (enabled) emptyList() else originalPlaylist.takeWhile { it.url != current.url }
-            val after = if (enabled) rest else originalPlaylist.dropWhile { it.url != current.url }.drop(1)
+            val before = if (enabled || origIndex < 0) emptyList() else originalPlaylist.subList(0, origIndex).toList()
+            val after = if (enabled) {
+                restWithoutCurrent.shuffled()
+            } else if (origIndex >= 0) {
+                originalPlaylist.subList(origIndex + 1, originalPlaylist.size).toList()
+            } else {
+                restWithoutCurrent
+            }
 
             // Reorder in place around the playing item so playback is not interrupted.
             if (currentIndex < exoPlayer.mediaItemCount - 1) {
@@ -592,12 +596,15 @@ actual class AudioPlayer actual constructor(context: Any) : AudioPlayerInterface
             exoPlayer.prepare()
 
             if (autoPlay) {
-                ensureServiceStarted()
                 if (requestAudioFocus()) {
+                    ensureServiceStarted()
                     isDucked = false
                     pausedByTransientFocusLoss = false
                     applyVolume()
                     exoPlayer.playWhenReady = true
+                } else {
+                    exoPlayer.playWhenReady = false
+                    _playerState.tryEmit(PlayerState.PAUSED)
                 }
             }
 
@@ -670,7 +677,8 @@ actual class AudioPlayer actual constructor(context: Any) : AudioPlayerInterface
         withContext(Dispatchers.Main) {
             val index = urlIndexMap[mediaItem.url] ?: return@withContext
             currentPlaylist.removeAt(index)
-            originalPlaylist.removeAll { it.url == mediaItem.url }
+            val origIndex = originalPlaylist.indexOfFirst { it.url == mediaItem.url }
+            if (origIndex >= 0) originalPlaylist.removeAt(origIndex)
             urlIndexMap.clear()
             currentPlaylist.forEachIndexed { i, item ->
                 urlIndexMap[item.url] = i

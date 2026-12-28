@@ -20,6 +20,7 @@ package org.spotube.spotube.modules.shell
 
 import org.spotube.millennium.composables.MillenniumDropdownMenuItem
 import org.spotube.millennium.composables.MillenniumSpokeSpinner
+import org.spotube.spotube.core.ui.theming.AppTheme
 import org.spotube.spotube.resources.iconsax.IconsaxCd
 import org.spotube.spotube.resources.iconsax.IconsaxMoon
 import org.spotube.spotube.resources.iconsax.IconsaxVerticalSetting
@@ -274,14 +275,24 @@ fun AppLargePlayer(
                         modifier = Modifier
                             .size(art.size)
                             .clip(art.shape)
-                            .background(art.background)
+                            .background(art.background),
+                        contentAlignment = Alignment.Center
                     ) {
-                        AsyncImage(
-                            model = coverModel,
-                            contentDescription = playerUiState.title,
-                            modifier = Modifier.fillMaxSize(),
-                            contentScale = ContentScale.Crop
-                        )
+                        if (coverModel != null) {
+                            AsyncImage(
+                                model = coverModel,
+                                contentDescription = playerUiState.title,
+                                modifier = Modifier.fillMaxSize(),
+                                contentScale = ContentScale.Crop
+                            )
+                        } else {
+                            AppIcon(
+                                Iconsax.IconsaxMusic,
+                                contentDescription = null,
+                                tint = AppTheme.colors.onSurfaceVariant,
+                                modifier = Modifier.size(art.size * 0.45f)
+                            )
+                        }
                     }
                     Column(
                         modifier = Modifier
@@ -414,19 +425,19 @@ fun AppLargePlayer(
                         ) {
                             AppIcon(Iconsax.IconsaxMusicFilter, contentDescription = stringResource(Res.string.queue_title))
                         }
-                        MillenniumIconButton(
-                            style = MillenniumIconButtonStyle.Quiet,
-                            onClick = {
-                                val track = (currentEntry as? QueueEntry.StreamingTrack)?.track
-                                if (track != null) {
-                                    downloadsViewModel.downloadTrack(track)
-                                }
-                            }) {
-                            DownloadProgressIcon(
-                                track = (currentEntry as? QueueEntry.StreamingTrack)?.track,
-                                icon = Iconsax.IconsaxDirectboxReceive,
-                                contentDescription = stringResource(Res.string.player_download)
-                            )
+                        val downloadableTrack = (currentEntry as? QueueEntry.StreamingTrack)?.track?.takeIf {
+                            !org.spotube.spotube.modules.podcast.isPodcastTrackId(it.id)
+                        }
+                        if (downloadableTrack != null) {
+                            MillenniumIconButton(
+                                style = MillenniumIconButtonStyle.Quiet,
+                                onClick = { downloadsViewModel.downloadTrack(downloadableTrack) }) {
+                                DownloadProgressIcon(
+                                    track = downloadableTrack,
+                                    icon = Iconsax.IconsaxDirectboxReceive,
+                                    contentDescription = stringResource(Res.string.player_download)
+                                )
+                            }
                         }
                         MillenniumIconButton(
                             style = MillenniumIconButtonStyle.Quiet, onClick = onAlternativeSource
@@ -465,15 +476,18 @@ fun AppLargePlayer(
                                     )
                                 }
                             }) {
-                            MillenniumDropdownMenuItem(
-                                label = goToAlbumLabel,
-                                icon = Iconsax.IconsaxCd,
-                                onClick = {
-                                    playerOptionsViewModel.dismissMoreOptionsMenu()
-                                    currentTrack?.album?.id?.let { albumId ->
-                                        navigationCommands.navigateTo(Routes.Album(albumId))
-                                    }
-                                })
+                            val albumIdForNavigation = currentTrack?.album?.id?.takeIf {
+                                it.isNotBlank() && !org.spotube.spotube.modules.podcast.isPodcastTrackId(it)
+                            }
+                            if (albumIdForNavigation != null) {
+                                MillenniumDropdownMenuItem(
+                                    label = goToAlbumLabel,
+                                    icon = Iconsax.IconsaxCd,
+                                    onClick = {
+                                        playerOptionsViewModel.dismissMoreOptionsMenu()
+                                        navigationCommands.navigateTo(Routes.Album(albumIdForNavigation))
+                                    })
+                            }
                             MillenniumDropdownMenuItem(
                                 label = sleepTimerLabel,
                                 icon = Iconsax.IconsaxMoon,

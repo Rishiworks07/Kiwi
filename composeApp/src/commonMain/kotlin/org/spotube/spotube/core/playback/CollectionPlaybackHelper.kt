@@ -165,6 +165,9 @@ class CollectionPlaybackHelper(
     suspend fun addSavedTracksToQueue(): Int =
         enqueueEntries(fetchAllSavedTracks(), collectionEntry = QueueCollectionEntry.SavedTracks)
 
+    suspend fun playSavedTracksNext(): Int =
+        enqueueEntries(fetchAllSavedTracks(), collectionEntry = QueueCollectionEntry.SavedTracks, afterCurrent = true)
+
     private suspend fun enqueueEntries(
         entries: List<QueueEntry>,
         collectionEntry: QueueCollectionEntry? = null,

@@ -166,7 +166,7 @@ fun PodcastDetailScreen(
                                     }
                                     MillenniumButton(
                                         onClick = viewModel::toggleSubscription,
-                                        minSize = DpSize(0.dp, 36.dp),
+                                        minSize = DpSize(0.dp, 40.dp),
                                         padding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
                                         style = if (state.isSubscribed) {
                                             MillenniumButtonStyle.Secondary

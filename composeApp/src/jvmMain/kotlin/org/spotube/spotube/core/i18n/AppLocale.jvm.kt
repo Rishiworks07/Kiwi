@@ -27,6 +27,9 @@ private val systemLocale: Locale = Locale.getDefault()
 
 private val LocalAppLocale = staticCompositionLocalOf { systemLocale.toLanguageTag() }
 
+internal actual fun defaultSystemCountryCode(): String? =
+    systemLocale.country.takeIf { it.length == 2 }
+
 @Composable
 internal actual fun provideAppLocale(languageTag: String?): ProvidedValue<*> {
     val locale = languageTag?.let(Locale::forLanguageTag) ?: systemLocale

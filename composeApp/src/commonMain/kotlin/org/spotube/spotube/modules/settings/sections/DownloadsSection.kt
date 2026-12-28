@@ -66,7 +66,6 @@ import spotube.composeapp.generated.resources.settings_local_media_folders_subti
 import spotube.composeapp.generated.resources.settings_local_media_folders_subtitle_empty
 import spotube.composeapp.generated.resources.settings_local_media_folders_title
 import spotube.composeapp.generated.resources.settings_section_downloads
-import spotube.composeapp.generated.resources.settings_subtitle_current
 
 internal fun LazyListScope.downloadsSection(
     settings: UserSettings,
@@ -159,10 +158,6 @@ internal fun LazyListScope.downloadsSection(
             {
                 SelectionSettingCard(
                     title = stringResource(Res.string.settings_download_quality_title),
-                    subtitle = stringResource(
-                        Res.string.settings_subtitle_current,
-                        settings.downloadMusicQuality.displayLabel()
-                    ),
                     icon = {
                         SettingsItemIcon(
                             Iconsax.IconsaxVerticalSetting,

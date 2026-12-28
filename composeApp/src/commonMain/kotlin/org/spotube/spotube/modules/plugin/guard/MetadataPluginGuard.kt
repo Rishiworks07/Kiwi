@@ -106,8 +106,8 @@ fun MetadataPluginGuard(
                     Box(
                         Modifier
                             .fillMaxSize()
-                            .verticalScroll(rememberScrollState())
-                            .padding(bottom = LocalAppShellBottomInset.current),
+                            .padding(bottom = LocalAppShellBottomInset.current)
+                            .verticalScroll(rememberScrollState()),
                         contentAlignment = Alignment.Center) {
                         LoginRequiredDisplay(
                             pluginName = authState.pluginName,
@@ -149,16 +149,16 @@ private fun NoMetadataPluginScreen(
         Box(
             modifier = Modifier
                 .fillMaxSize()
+                .padding(bottom = LocalAppShellBottomInset.current)
                 .verticalScroll(rememberScrollState())
-                .padding(horizontal = 16.dp)
-                .padding(bottom = LocalAppShellBottomInset.current + 24.dp),
+                .padding(horizontal = 16.dp),
             contentAlignment = Alignment.Center) {
             Column(
                 modifier = Modifier
                     .widthIn(max = 420.dp)
-                    .padding(vertical = 24.dp),
+                    .padding(vertical = 16.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 HeroBadge()
 
                 Text(

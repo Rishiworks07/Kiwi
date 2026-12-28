@@ -252,6 +252,7 @@ private fun TrackDetailsDialog(
                 stringResource(Res.string.player_track_details_matched_source),
                 style = AppTheme.typography.titleSmall,
                 fontWeight = FontWeight.SemiBold)
+            var showTechnicalDetails by remember { mutableStateOf(false) }
             val source = details.matchedSource
             if (details.isLoading) {
                 Text(stringResource(Res.string.player_track_details_loading_source), style = AppTheme.typography.bodySmall)
@@ -266,11 +267,9 @@ private fun TrackDetailsDialog(
                     color = AppTheme.colors.onSurfaceVariant)
             } else {
                 DetailRow(stringResource(Res.string.player_track_details_title), source.title)
-                DetailRow(stringResource(Res.string.player_track_details_id), source.id)
                 DetailRow(stringResource(Res.string.media_artist), source.artist)
                 DetailRow(stringResource(Res.string.player_track_details_album), source.album)
                 DetailRow(stringResource(Res.string.player_track_details_confidence), "${(source.confidence * 100).toInt()}%")
-                DetailRow(stringResource(Res.string.player_track_details_external_uri), source.externalUri, copyable = true)
             }
 
             Text(
@@ -327,13 +326,15 @@ private fun TrackDetailsDialog(
                                 }
                             }
                             Text(
-                                "${stream.protocol} • ${stream.codec} • ${stream.container}",
+                                "${stream.codec.uppercase()} • ${stream.container.uppercase()}",
                                 style = AppTheme.typography.labelSmall,
                                 color = AppTheme.colors.onSurfaceVariant)
-                            Text(
-                                stream.url,
-                                style = AppTheme.typography.labelSmall,
-                                color = AppTheme.colors.onSurfaceVariant)
+                            if (showTechnicalDetails) {
+                                Text(
+                                    "${stream.protocol} • ${stream.url}",
+                                    style = AppTheme.typography.labelSmall,
+                                    color = AppTheme.colors.onSurfaceVariant)
+                            }
                             if (isSelected) {
                                 Text(
                                     stringResource(Res.string.player_track_details_matches_preference),
@@ -345,8 +346,27 @@ private fun TrackDetailsDialog(
                 }
             }
 
-            details.activeStreamUrl?.let { activeUrl ->
-                DetailRow(stringResource(Res.string.player_track_details_active_url), activeUrl)
+            MillenniumButton(
+                onClick = { showTechnicalDetails = !showTechnicalDetails },
+                style = MillenniumButtonStyle.Quiet
+            ) {
+                Text(if (showTechnicalDetails) "Hide technical details" else "Show technical details")
+            }
+
+            if (showTechnicalDetails) {
+                source?.let {
+                    DetailRow(stringResource(Res.string.player_track_details_id), it.id)
+                    DetailRow(stringResource(Res.string.player_track_details_external_uri), it.externalUri, copyable = true)
+                }
+                details.activeStreamUrl?.let { activeUrl ->
+                    DetailRow(stringResource(Res.string.player_track_details_active_url), activeUrl, copyable = true)
+                }
+                details.track?.let { t ->
+                    DetailRow(stringResource(Res.string.player_track_details_id), t.id)
+                    DetailRow(stringResource(Res.string.player_track_details_album_id), t.album?.id)
+                    DetailRow(stringResource(Res.string.player_track_details_external_uri), t.externalUri, copyable = true)
+                    DetailRow(stringResource(Res.string.player_track_details_thumbnail_urls), t.thumbnails?.joinToString { it.url })
+                }
             }
 
         }
@@ -395,29 +415,38 @@ private fun TrackMetadataSection(track: MetadataTrack) {
         stringResource(Res.string.player_track_details_metadata_track),
         style = AppTheme.typography.titleSmall,
         fontWeight = FontWeight.SemiBold)
-    DetailRow(stringResource(Res.string.player_track_details_id), track.id)
     DetailRow(stringResource(Res.string.player_track_details_title), track.title)
     DetailRow(stringResource(Res.string.library_tab_artists), track.artists.joinToString { it.name })
     DetailRow(stringResource(Res.string.player_track_details_album), track.album?.title)
-    DetailRow(stringResource(Res.string.player_track_details_album_id), track.album?.id)
-    DetailRow(stringResource(Res.string.player_track_details_album_type), track.album?.albumType?.name)
+    DetailRow(
+        stringResource(Res.string.player_track_details_album_type),
+        track.album?.albumType?.name?.lowercase()?.replaceFirstChar { it.uppercase() }
+    )
     DetailRow(stringResource(Res.string.player_track_details_album_release_date), track.album?.releaseDate)
     DetailRow(stringResource(Res.string.player_track_details_album_track_count), track.album?.trackCount?.toString())
     DetailRow(stringResource(Res.string.player_track_details_album_genres), track.album?.genres?.joinToString())
     DetailRow(stringResource(Res.string.player_track_details_duration), formatRemainingTime(track.durationMs))
     DetailRow(stringResource(Res.string.player_track_details_track_number), track.trackNumber?.toString())
     DetailRow(stringResource(Res.string.player_track_details_disc_number), track.discNumber?.toString())
-    DetailRow(stringResource(Res.string.player_track_details_explicit), track.explicit?.toString())
+    DetailRow(
+        stringResource(Res.string.player_track_details_explicit),
+        track.explicit?.let { if (it) "Yes" else "No" }
+    )
     DetailRow(stringResource(Res.string.player_track_details_popularity), track.popularity?.toString())
     DetailRow(stringResource(Res.string.player_track_details_isrc), track.isrcCode)
-    DetailRow(stringResource(Res.string.player_track_details_external_uri), track.externalUri)
-    DetailRow(stringResource(Res.string.player_track_details_thumbnail_urls), track.thumbnails?.joinToString { it.url })
 }
 
 @Composable
 private fun DetailRow(label: String, value: String?, copyable: Boolean = false) {
     if (value.isNullOrBlank()) return
     val clipboard = LocalClipboardManager.current
+    var copied by remember(value) { mutableStateOf(false) }
+    LaunchedEffect(copied) {
+        if (copied) {
+            kotlinx.coroutines.delay(1_500L)
+            copied = false
+        }
+    }
     Row(
         modifier = Modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically,
@@ -433,12 +462,15 @@ private fun DetailRow(label: String, value: String?, copyable: Boolean = false) 
             style = AppTheme.typography.bodySmall)
         if (copyable) {
             MillenniumIconButton(
-                onClick = { clipboard.setText(AnnotatedString(value)) },
-                modifier = Modifier.size(32.dp),
+                onClick = {
+                    clipboard.setText(AnnotatedString(value))
+                    copied = true
+                },
+                modifier = Modifier.size(44.dp),
                 style = MillenniumIconButtonStyle.Quiet) {
                 AppIcon(
-                    imageVector = FeatherIcons.Copy,
-                    contentDescription = stringResource(Res.string.player_track_details_copy_url),
+                    imageVector = if (copied) Iconsax.IconsaxCheckCircle else FeatherIcons.Copy,
+                    contentDescription = if (copied) "Copied" else stringResource(Res.string.player_track_details_copy_url),
                     modifier = Modifier.size(16.dp))
             }
         }

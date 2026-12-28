@@ -61,7 +61,10 @@ class DeviceAudioPlayerQueue(
     private val repository: QueueStateRepository,
     private val pluginProvider: PluginProvider,
     private val blacklistRepository: BlacklistRepository,
-    private val errorRetryDelay: Duration = DEFAULT_ERROR_RETRY_DELAY) : AudioPlayerQueue, KoinComponent {
+    private val errorRetryDelay: Duration = DEFAULT_ERROR_RETRY_DELAY,
+    private val activeProxyPort: suspend () -> Int = {
+        settingsProvider.settingsState.mapNotNull { it?.playbackProxyServerPort }.first()
+    }) : AudioPlayerQueue, KoinComponent {
 
     private val logger by injectLogger<DeviceAudioPlayerQueue>()
 
@@ -72,6 +75,8 @@ class DeviceAudioPlayerQueue(
     private val collectionHistoryState = MutableStateFlow<List<QueueCollectionEntry>>(emptyList())
 
     private val queueMutex = Mutex()
+    private var persistJob: kotlinx.coroutines.Job? = null
+    private val persistLock = Mutex()
     private val _playbackErrors = MutableSharedFlow<String>(extraBufferCapacity = 4)
     override val playbackErrorFlow: Flow<String> = _playbackErrors.asSharedFlow()
 
@@ -272,7 +277,10 @@ class DeviceAudioPlayerQueue(
         }
         logger.d { "Removing media item from queue: ${mediaItem.title}" }
         audioPlayer.removeMediaItem(mediaItem)
-        entryByMediaUrl.update { it - mediaUrl }
+        val stillPresent = audioPlayer.playlistFlow.value.any { it.url == mediaUrl }
+        if (!stillPresent) {
+            entryByMediaUrl.update { it - mediaUrl }
+        }
         persistQueueStateIfReady()
         logger.d { "Media item removed successfully" }
     }
@@ -339,6 +347,10 @@ class DeviceAudioPlayerQueue(
         userInteractedWithQueue = true
         queueMutex.withLock {
             resetErrorRecoveryState()
+            persistLock.withLock {
+                persistJob?.cancel()
+                persistJob = null
+            }
             entryByMediaUrl.value = emptyMap()
             currentCollectionEntryState.value = null
             collectionHistoryState.value = emptyList()
@@ -645,12 +657,19 @@ class DeviceAudioPlayerQueue(
      * failed write (disk full, I/O error) would otherwise crash the app. Losing one save is fine.
      */
     private suspend fun persistQueueStateIfReady() {
-        try {
-            persistQueueState()
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            logger.e(e) { "Failed to persist queue state" }
+        if (isRestoringPersistedState) return
+        persistLock.withLock {
+            persistJob?.cancel()
+            persistJob = scope.launch {
+                kotlinx.coroutines.delay(300.milliseconds)
+                try {
+                    persistQueueState()
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    logger.e(e) { "Failed to persist queue state" }
+                }
+            }
         }
     }
 
@@ -742,8 +761,7 @@ class DeviceAudioPlayerQueue(
     }
 
     private suspend fun buildStreamingUrl(trackId: String, protocol: StreamProtocol): String {
-        val port: Int =
-            settingsProvider.settingsState.mapNotNull { it?.playbackProxyServerPort }.first()
+        val port: Int = activeProxyPort()
         val baseUrl = "http://127.0.0.1:$port"
         return when (protocol) {
             StreamProtocol.HLS, StreamProtocol.DASH -> "${baseUrl.trimEnd('/')}/manifest/$trackId"

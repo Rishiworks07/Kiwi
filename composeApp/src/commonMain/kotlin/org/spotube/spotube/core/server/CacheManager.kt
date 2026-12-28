@@ -105,7 +105,11 @@ class CacheManager(
 
     private fun getCacheIndexPath(): Path = resolveCacheDir() / cacheIndexFileName
 
-    fun readCacheIndex(): CacheIndex {
+    suspend fun readCacheIndex(): CacheIndex = cacheMutex.withLock {
+        readCacheIndexUnlocked()
+    }
+
+    private fun readCacheIndexUnlocked(): CacheIndex {
         return runCatching {
             val indexPath = getCacheIndexPath()
             if (!fileSystem.exists(indexPath)) return CacheIndex()
@@ -115,7 +119,7 @@ class CacheManager(
         }.getOrDefault(CacheIndex())
     }
 
-    fun writeCacheIndex(index: CacheIndex) {
+    private fun writeCacheIndex(index: CacheIndex) {
         val indexPath = getCacheIndexPath()
         val parent = indexPath.parent ?: resolveCacheDir()
         fileSystem.createDirectories(parent)
@@ -126,16 +130,16 @@ class CacheManager(
         fileSystem.atomicMove(tmpPath, indexPath)
     }
 
-    fun findCachedEntry(trackId: String): Pair<Path, CacheEntry>? {
-        return runCatching {
-            val index = readCacheIndex()
-            val entry = index.entries.firstOrNull { it.trackId == trackId } ?: return null
+    suspend fun findCachedEntry(trackId: String): Pair<Path, CacheEntry>? = cacheMutex.withLock {
+        return@withLock runCatching {
+            val index = readCacheIndexUnlocked()
+            val entry = index.entries.firstOrNull { it.trackId == trackId } ?: return@withLock null
             val filePath = resolveCacheDir() / entry.filename.toPath()
-            if (!fileSystem.exists(filePath)) return null
+            if (!fileSystem.exists(filePath)) return@withLock null
             // A file that doesn't match its entry (cut off, overwritten) would make players wait for
             // bytes that never come: treat it as not cached, the next download replaces it.
             val size = fileSystem.metadataOrNull(filePath)?.size
-            if (size != null && size != entry.sizeBytes) return null
+            if (size != null && size != entry.sizeBytes) return@withLock null
             // A stale SAF grant or a read-only custom folder must not prevent upstream playback.
             fileSystem.source(filePath).close()
             filePath to entry
@@ -144,7 +148,7 @@ class CacheManager(
 
     suspend fun invalidateCacheEntry(trackId: String) {
         cacheMutex.withLock {
-            val index = readCacheIndex()
+            val index = readCacheIndexUnlocked()
             val entry = index.entries.firstOrNull { it.trackId == trackId } ?: return
             val filePath = resolveCacheDir() / entry.filename.toPath()
             if (fileSystem.exists(filePath)) {
@@ -152,6 +156,24 @@ class CacheManager(
             }
             writeCacheIndex(index.copy(entries = index.entries.filter { it.trackId != trackId }))
         }
+    }
+
+    suspend fun totalCacheSizeBytes(): Long = cacheMutex.withLock {
+        readCacheIndexUnlocked().entries.sumOf { it.sizeBytes.coerceAtLeast(0L) }
+    }
+
+    suspend fun clearCache() = cacheMutex.withLock {
+        val cacheDir = resolveCacheDir()
+        val index = readCacheIndexUnlocked()
+        for (entry in index.entries) {
+            runCatching {
+                val filePath = cacheDir / entry.filename.toPath()
+                if (fileSystem.exists(filePath)) {
+                    fileSystem.delete(filePath)
+                }
+            }
+        }
+        runCatching { writeCacheIndex(CacheIndex()) }
     }
 
     fun resolveCacheFilename(track: MetadataTrack, contentType: String?): String =
@@ -165,7 +187,7 @@ class CacheManager(
             val cacheDir = resolveCacheDir()
             if (!fileSystem.exists(cacheDir)) return
 
-            val index = readCacheIndex()
+            val index = readCacheIndexUnlocked()
             val sorted = index.entries.sortedBy { it.createdAtMs }.toMutableList()
 
             var totalSize = sorted.sumOf { it.sizeBytes }

@@ -102,7 +102,7 @@ fun AppBottombar(
                 Box(
                     modifier = Modifier
                         .weight(1f)
-                        .height(40.dp)
+                        .height(48.dp)
                         .clip(CircleShape)
                         .background(containerColor)
                         .semantics {
@@ -110,8 +110,6 @@ fun AppBottombar(
                             selected = isSelected
                         }
                         .clickable(
-                            interactionSource = remember { MutableInteractionSource() },
-                            indication = null,
                             role = Role.Tab,
                             onClick = { navigator.navigate(tab.route) }
                         ),

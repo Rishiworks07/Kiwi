@@ -94,25 +94,37 @@ fun LibraryPlaylistsScreen(
                         )
                     } else if (data?.onlineAvailable == false) {
                         LibraryOnlineHint(
-                            stringResource(Res.string.library_online_hint_playlists),
+                            if (data.hasMetadataPlugin) {
+                                stringResource(Res.string.library_online_hint_playlists)
+                            } else {
+                                "Install or select a metadata plugin in Plugins to sync online playlists."
+                            },
                             Modifier.padding(bottom = 12.dp)
                         )
                     }
                     if (data != null && data.items.isEmpty() &&
                         current !is LibraryPlaylistsState.Data.LoadingMore
                     ) {
-                        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                            Text(
-                                if (data.query.isNotBlank()) stringResource(
-                                    Res.string.library_playlists_no_results,
-                                    data.query
+                        Column(Modifier.fillMaxSize()) {
+                            if (data.query.isBlank() && data.sourceFilter != LibrarySourceFilter.Local) {
+                                LikedTracksCard(
+                                    Modifier.fillMaxWidth().padding(bottom = 12.dp),
+                                    listMode = viewMode == org.spotube.spotube.modules.library.LibraryViewMode.List
                                 )
-                                else stringResource(
-                                    if (data.sourceFilter == LibrarySourceFilter.Local)
-                                        Res.string.library_playlists_empty_local
-                                    else Res.string.library_playlists_empty
+                            }
+                            Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+                                Text(
+                                    if (data.query.isNotBlank()) stringResource(
+                                        Res.string.library_playlists_no_results,
+                                        data.query
+                                    )
+                                    else stringResource(
+                                        if (data.sourceFilter == LibrarySourceFilter.Local)
+                                            Res.string.library_playlists_empty_local
+                                        else Res.string.library_playlists_empty
+                                    )
                                 )
-                            )
+                            }
                         }
                     } else {
                         LibraryMediaCollection<LibraryPlaylistEntry>(
