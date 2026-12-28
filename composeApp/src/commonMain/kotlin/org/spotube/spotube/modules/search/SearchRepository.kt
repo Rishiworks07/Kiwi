@@ -30,9 +30,12 @@ import org.spotube.spotube.modules.plugin.PluginManager
 import io.github.reactivecircus.cache4k.Cache
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import org.spotube.spotube.core.i18n.getString
 import spotube.composeapp.generated.resources.Res
@@ -51,13 +54,18 @@ class SearchRepository(
     private val playlistSearchCache = Cache.Builder<Pair<String, PaginationStrategy?>, PaginationResult<MetadataSearchResult.Playlist>>().build()
     private val userSearchCache = Cache.Builder<Pair<String, PaginationStrategy?>, PaginationResult<MetadataSearchResult.User>>().build()
 
-    init {
+    @OptIn(ExperimentalCoroutinesApi::class)
+    private fun observePluginChanges() {
         scope.launch {
             pluginManager.selectedMetadataPlugin
-                .filterNotNull()
+                .flatMapLatest { plugin -> plugin?.loggedInFlow?.map { plugin.pluginId to it } ?: flowOf(null) }
                 .distinctUntilChanged()
                 .collect { invalidateCaches() }
         }
+    }
+
+    init {
+        observePluginChanges()
     }
 
     fun invalidateCaches() {

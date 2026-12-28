@@ -91,6 +91,14 @@ class StreamingUrlRepository(
     private val inFlightMutex = Mutex()
     private val inFlightResolutions = mutableMapOf<String, Deferred<StreamInfo?>>()
 
+    private fun <K, V> MutableMap<K, V>.putBounded(key: K, value: V, maxEntries: Int) {
+        remove(key)
+        put(key, value)
+        while (size > maxEntries) {
+            remove(entries.first().key)
+        }
+    }
+
     suspend fun resolveStreamInfo(
         trackId: String,
         forceRefresh: Boolean = false
@@ -387,17 +395,22 @@ class StreamingUrlRepository(
         pluginId: String) {
         val expiresAtMs = Clock.System.now().toEpochMilliseconds() + streamUrlCacheTtlMs
         streamUrlCacheMutex.withLock {
-            streamUrlCache[trackId] = CachedStreamUrl(
-                url = info.url,
-                protocol = info.protocol,
-                expiresAtMs = expiresAtMs,
-                container = info.container,
-                codec = info.codec,
-                source = source,
-                selectedStream = selectedStream,
-                preferredFormat = preferredFormat,
-                preferredQuality = preferredQuality,
-                pluginId = pluginId)
+            streamUrlCache.putBounded(
+                trackId,
+                CachedStreamUrl(
+                    url = info.url,
+                    protocol = info.protocol,
+                    expiresAtMs = expiresAtMs,
+                    container = info.container,
+                    codec = info.codec,
+                    source = source,
+                    selectedStream = selectedStream,
+                    preferredFormat = preferredFormat,
+                    preferredQuality = preferredQuality,
+                    pluginId = pluginId
+                ),
+                128
+            )
         }
     }
 
@@ -426,7 +439,7 @@ class StreamingUrlRepository(
 
     suspend fun cacheAlternatives(trackId: String, sources: List<AudioSource>, pluginId: String) {
         alternativesCacheMutex.withLock {
-            alternativesCache[trackId] = CachedAlternatives(pluginId, sources)
+            alternativesCache.putBounded(trackId, CachedAlternatives(pluginId, sources), 64)
             logger.v { "Cached ${sources.size} alternative sources for track $trackId" }
         }
     }

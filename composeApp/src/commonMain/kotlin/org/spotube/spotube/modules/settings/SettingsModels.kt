@@ -24,6 +24,7 @@ import kotlinx.serialization.Serializable
 import org.spotube.millennium.theme.MillenniumPalette
 import org.spotube.spotube.core.audioplayer.analysis.LoudnessNormalization
 import org.spotube.spotube.core.audioplayer.equalizer.EqualizerSettings
+import org.spotube.spotube.core.i18n.defaultSystemCountryCode
 import org.spotube.spotube.core.paths.Paths
 
 @Serializable
@@ -38,6 +39,9 @@ enum class DownloadFolderLocation {
     APP_CACHE
 }
 
+fun defaultCountryCode(): CountryCode =
+    defaultSystemCountryCode()?.let(CountryCode::fromCode) ?: CountryCode.IN
+
 @Serializable
 data class UserSettings(
     // Language and Region
@@ -45,7 +49,7 @@ data class UserSettings(
     // it had no effect, so reading it would force English on existing users.
     @SerialName("appLanguage")
     val language: SupportedLanguages = SupportedLanguages.SYSTEM,
-    val country: CountryCode = CountryCode.BD,
+    val country: CountryCode = defaultCountryCode(),
 
     // Appearance
     val theme: Theme = Theme.SYSTEM,

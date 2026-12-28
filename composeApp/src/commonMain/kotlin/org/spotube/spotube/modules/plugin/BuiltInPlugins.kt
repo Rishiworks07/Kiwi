@@ -27,7 +27,7 @@ val NEWPIPE_YOUTUBE_BUILT_IN_PLUGIN = PluginEntry(
     version = "0.1.0",
     apiVersion = PLUGIN_API_VERSION,
     description = "NewPipe's YouTube plugin for fetching audio streams.",
-    author = "KIWI Team",
+    author = "TeamNewPipe / Built-in",
     capabilities = listOf(
         PluginCapability.NETWORK_REQUESTS,
         PluginCapability.PERSISTENT_STORAGE
@@ -42,7 +42,7 @@ val LRCLIB_BUILT_IN_PLUGIN = PluginEntry(
     version = "0.1.0",
     apiVersion = PLUGIN_API_VERSION,
     description = "LRCLib Lyrics plugin for fetching lyrics.",
-    author = "KIWI Team",
+    author = "LRCLib / Built-in",
     capabilities = listOf(
         PluginCapability.NETWORK_REQUESTS),
     abilities = listOf(PluginAbility.LYRICS),

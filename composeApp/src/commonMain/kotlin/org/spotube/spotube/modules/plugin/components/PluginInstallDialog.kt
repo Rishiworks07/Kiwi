@@ -29,6 +29,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.selection.SelectionContainer
+import org.spotube.spotube.core.ui.component.AppMarkdown
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -249,10 +251,9 @@ fun PluginInstallDialog(
                                             .heightIn(max = 200.dp)
                                             .verticalScroll(rememberScrollState())
                                             .padding(12.dp)) {
-                                        Text(
-                                            release.body,
-                                            style = AppTheme.typography.bodySmall,
-                                            color = AppTheme.colors.onSurfaceVariant)
+                                        SelectionContainer {
+                                            AppMarkdown(content = release.body)
+                                        }
                                     }
                                 }
                             }

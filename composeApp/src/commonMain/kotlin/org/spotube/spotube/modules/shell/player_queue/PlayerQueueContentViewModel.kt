@@ -117,12 +117,14 @@ class PlayerQueueContentViewModel(
         } else {
             -1
         }
+        val seenCounts = mutableMapOf<String, Int>()
         queue.mapIndexed { index, entry ->
             val title: String
             val subtitle: String
             val durationMs: Long
             val streamingTrack: MetadataTrack?
             val localTrackPath: String?
+            val baseKey: String
 
             when (entry) {
                 is QueueEntry.StreamingTrack -> {
@@ -131,6 +133,7 @@ class PlayerQueueContentViewModel(
                     durationMs = entry.track.durationMs
                     streamingTrack = entry.track
                     localTrackPath = null
+                    baseKey = "stream:${entry.track.id}"
                 }
 
                 is QueueEntry.LocalTrack -> {
@@ -139,13 +142,16 @@ class PlayerQueueContentViewModel(
                     durationMs = entry.duration
                     streamingTrack = null
                     localTrackPath = entry.url
+                    baseKey = "local:${entry.url}"
                 }
             }
+            val occurrence = (seenCounts[baseKey] ?: 0)
+            seenCounts[baseKey] = occurrence + 1
 
             val addedByParticipant = participants.firstOrNull { it.id == entry.addedBy }
 
             QueueItemUi(
-                id = "${entry.url}@$index",
+                id = "$baseKey#$occurrence",
                 title = title,
                 subtitle = subtitle,
                 durationLabel = durationMs.toDurationLabel(),
@@ -413,12 +419,16 @@ class PlayerQueueContentViewModel(
     fun onDragStop() {
         val fromOriginal = moveFromOriginal
         val toDisplay = moveToDisplay
-        if (fromOriginal != null && toDisplay != null) {
-            moveQueueItem(fromOriginal, toDisplay)
-        }
         moveFromOriginal = null
         moveToDisplay = null
-        reorderBuffer.value = null
+        if (fromOriginal != null && toDisplay != null && fromOriginal != toDisplay) {
+            viewModelScope.launch {
+                audioPlayerQueue.move(fromOriginal, toDisplay)
+                reorderBuffer.value = null
+            }
+        } else {
+            reorderBuffer.value = null
+        }
     }
 }
 

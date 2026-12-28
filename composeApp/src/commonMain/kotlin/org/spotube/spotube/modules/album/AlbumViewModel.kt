@@ -193,24 +193,31 @@ class AlbumViewModel(
         _state.value = AlbumScreenState.Error(e.message ?: getString(Res.string.common_unknown_error))
     }
 
-    suspend fun loadMoreTracks() = runCatching {
+    suspend fun loadMoreTracks() {
         val currentState = _state.value
-        if (currentState is AlbumScreenState.Data.Loaded && currentState.nextPagination != null) {
-            _state.value = currentState.toLoadingMore()
+        if (currentState !is AlbumScreenState.Data.Loaded || currentState.nextPagination == null) return
+        _state.value = currentState.toLoadingMore()
+        try {
             val result = repository.getAlbumTracks(albumId, currentState.nextPagination)
             result?.items?.let { items ->
                 runCatching { savedTracksRepository.isSavedTracks(items.map { item -> item.id }) }
             }
+            val latestSaving = (_state.value as? AlbumScreenState.Data)?.isSaving ?: currentState.isSaving
             _state.value = AlbumScreenState.Data.Loaded(
                 album = currentState.album,
                 isSaved = currentState.isSaved,
                 tracks = currentState.tracks + (result?.items ?: emptyList()),
                 nextPagination = result?.nextPagination,
-                isSaving = currentState.isSaving)
+                isSaving = latestSaving
+            )
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Throwable) {
+            logger.e(e) { "Failed to load more tracks" }
+            val latestSaving = (_state.value as? AlbumScreenState.Data)?.isSaving ?: currentState.isSaving
+            _state.value = currentState.copy(isSaving = latestSaving)
+            _toastMessages.trySend(org.spotube.spotube.core.ui.misc.AppErrorMapper.friendlySummary(e.message))
         }
-    }.onFailure { e ->
-        logger.e(e) { "Failed to load more tracks" }
-        _state.value = AlbumScreenState.Error(e.message ?: getString(Res.string.common_unknown_error))
     }
 
     fun loadNextTracksPage() {

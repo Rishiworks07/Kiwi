@@ -301,7 +301,11 @@ actual class AudioPlayer actual constructor(context: Any) : AudioPlayerInterface
             val currentItem = _currentMediaItem.value
             val rebuilt = if (enabled) {
                 if (currentItem != null) {
-                    listOf(currentItem) + originalPlaylist.filterNot { it.url == currentItem.url }.shuffled()
+                    val origIndex = originalPlaylist.indexOfFirst { it.url == currentItem.url }
+                    val rest = originalPlaylist.toMutableList().apply {
+                        if (origIndex >= 0) removeAt(origIndex)
+                    }.shuffled()
+                    listOf(currentItem) + rest
                 } else {
                     originalPlaylist.shuffled()
                 }
@@ -400,13 +404,13 @@ actual class AudioPlayer actual constructor(context: Any) : AudioPlayerInterface
         lock.withLock {
             if (disposed || currentPlaylist.isEmpty()) return
 
-            originalPlaylist.removeAll { it.url == mediaItem.url }
+            val origIndex = originalPlaylist.indexOfFirst { it.url == mediaItem.url }
+            if (origIndex >= 0) originalPlaylist.removeAt(origIndex)
             val currentUrl = _currentMediaItem.value?.url
-            val removedCurrent = currentUrl == mediaItem.url
-            val removalIndices = currentPlaylist.withIndex()
-                .filter { it.value.url == mediaItem.url }
-                .map { it.index }
-            if (removalIndices.isEmpty()) return
+            val removalIndex = currentPlaylist.indexOfFirst { it.url == mediaItem.url }
+            if (removalIndex < 0) return
+            val removedCurrent = currentIndex == removalIndex && currentUrl == mediaItem.url
+            val removalIndices = listOf(removalIndex)
 
             // Items before the playing one shift it down, so keep the index on the same item.
             val removedBefore = removalIndices.count { it < currentIndex }
@@ -456,14 +460,24 @@ actual class AudioPlayer actual constructor(context: Any) : AudioPlayerInterface
     actual override suspend fun skipToNext() {
         lock.withLock {
             if (disposed || currentPlaylist.isEmpty()) return
-            playIndexLocked((currentIndex + 1).coerceAtMost(currentPlaylist.lastIndex))
+            val nextIndex = if (_loopState.value == LoopState.ALL) {
+                (currentIndex.coerceAtLeast(0) + 1) % currentPlaylist.size
+            } else {
+                (currentIndex + 1).coerceAtMost(currentPlaylist.lastIndex)
+            }
+            playIndexLocked(nextIndex)
         }
     }
 
     actual override suspend fun skipToPrevious() {
         lock.withLock {
             if (disposed || currentPlaylist.isEmpty()) return
-            playIndexLocked((currentIndex - 1).coerceAtLeast(0))
+            val prevIndex = if (_loopState.value == LoopState.ALL) {
+                if (currentIndex <= 0) currentPlaylist.lastIndex else currentIndex - 1
+            } else {
+                (currentIndex - 1).coerceAtLeast(0)
+            }
+            playIndexLocked(prevIndex)
         }
     }
 

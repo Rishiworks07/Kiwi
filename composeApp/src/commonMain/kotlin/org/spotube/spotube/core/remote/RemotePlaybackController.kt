@@ -168,6 +168,10 @@ class RemotePlaybackController(
 
     // ---------- Single track actions ----------
 
+    fun requestTrackPlay(track: MetadataTrack) {
+        request(PlaybackDestinationRequest.Track(track.title, PlaybackDestinationAction.Play, track))
+    }
+
     fun requestTrackAddToQueue(track: MetadataTrack) {
         request(PlaybackDestinationRequest.Track(track.title, PlaybackDestinationAction.AddToQueue, track))
     }
@@ -373,8 +377,8 @@ class RemotePlaybackController(
                         )
                         PlaybackDestinationAction.PlayNext -> emitCollectionQueueFeedback(
                             request.title,
-                            collectionPlaybackHelper.addSavedTracksToQueue(),
-                            playNext = false
+                            collectionPlaybackHelper.playSavedTracksNext(),
+                            playNext = true
                         )
                     }
                 }

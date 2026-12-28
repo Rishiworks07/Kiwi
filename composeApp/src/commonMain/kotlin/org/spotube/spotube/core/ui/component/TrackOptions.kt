@@ -282,12 +282,6 @@ internal fun buildTrackMenuItems(
                 onClick = { onAction(TrackOptionsAction.AddToJam) }))
     }
 
-    add(
-        AdaptiveMenuItem(
-            icon = Iconsax.IconsaxMusicCircle,
-            label = stringResource(Res.string.track_options_start_radio),
-            onClick = { onAction(TrackOptionsAction.StartRadio) }))
-
     // A guest's queue is the shared jam queue — mutating it locally is not
     // allowed, so queue actions are replaced by "Add to Jam".
     if (!isJamGuest) {

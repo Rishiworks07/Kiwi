@@ -379,7 +379,10 @@ actual class AudioPlayer actual constructor(context: Any) : AudioPlayerInterface
 
             val rebuilt = if (enabled) {
                 if (currentItem != null) {
-                    val rest = originalPlaylist.filterNot { it.url == currentItem.url }.shuffled()
+                    val origIndex = originalPlaylist.indexOfFirst { it.url == currentItem.url }
+                    val rest = originalPlaylist.toMutableList().apply {
+                        if (origIndex >= 0) removeAt(origIndex)
+                    }.shuffled()
                     listOf(currentItem) + rest
                 } else {
                     originalPlaylist.shuffled()
@@ -504,12 +507,11 @@ actual class AudioPlayer actual constructor(context: Any) : AudioPlayerInterface
         lock.withLock {
             if (disposed || currentPlaylist.isEmpty()) return
 
-            originalPlaylist.removeAll { it.url == mediaItem.url }
-            val removalIndices = currentPlaylist.withIndex()
-                .filter { it.value.url == mediaItem.url }
-                .map { it.index }
-
-            if (removalIndices.isEmpty()) return
+            val origIndex = originalPlaylist.indexOfFirst { it.url == mediaItem.url }
+            if (origIndex >= 0) originalPlaylist.removeAt(origIndex)
+            val removalIndex = currentPlaylist.indexOfFirst { it.url == mediaItem.url }
+            if (removalIndex < 0) return
+            val removalIndices = listOf(removalIndex)
 
             val removedCurrent = currentIndex in removalIndices
             val wasPlaying = _playerState.value == PlayerState.PLAYING || _playerState.value == PlayerState.BUFFERING
@@ -584,7 +586,11 @@ actual class AudioPlayer actual constructor(context: Any) : AudioPlayerInterface
     actual override suspend fun skipToNext() {
         lock.withLock {
             if (disposed || currentPlaylist.isEmpty()) return
-            val nextIndex = (currentIndex + 1).coerceAtMost(currentPlaylist.lastIndex)
+            val nextIndex = if (_loopState.value == LoopState.ALL) {
+                (currentIndex.coerceAtLeast(0) + 1) % currentPlaylist.size
+            } else {
+                (currentIndex + 1).coerceAtMost(currentPlaylist.lastIndex)
+            }
             logger.d { "skipToNext: currentIndex=$currentIndex, targetIndex=$nextIndex" }
             currentIndex = nextIndex
             _currentMediaItem.value = currentPlaylist[nextIndex]
@@ -597,7 +603,11 @@ actual class AudioPlayer actual constructor(context: Any) : AudioPlayerInterface
     actual override suspend fun skipToPrevious() {
         lock.withLock {
             if (disposed || currentPlaylist.isEmpty()) return
-            val prevIndex = (currentIndex - 1).coerceAtLeast(0)
+            val prevIndex = if (_loopState.value == LoopState.ALL) {
+                if (currentIndex <= 0) currentPlaylist.lastIndex else currentIndex - 1
+            } else {
+                (currentIndex - 1).coerceAtLeast(0)
+            }
             logger.d { "skipToPrevious: currentIndex=$currentIndex, targetIndex=$prevIndex" }
             currentIndex = prevIndex
             _currentMediaItem.value = currentPlaylist[prevIndex]

@@ -275,20 +275,20 @@
     <string name="common_cancel">Cancel</string>
 
     <string name="settings_language_title">Language</string>
-    <string name="settings_language_subtitle_current">Language for the app interface. Current: %1$s</string>
+    <string name="settings_language_subtitle_current">Language for the app interface.</string>
     <string name="settings_language_system_default">System default</string>
     <string name="settings_country_title">Country</string>
-    <string name="settings_country_subtitle_current">Regional country for content and availability. Current: %1$s</string>
+    <string name="settings_country_subtitle_current">Regional country for content and availability.</string>
     <string name="settings_option_name_and_code">%1$s (%2$s)</string>
 
     <string name="settings_theme_title">Theme</string>
-    <string name="settings_theme_subtitle_current">Choose how KIWI matches your system appearance. Current: %1$s</string>
+    <string name="settings_theme_subtitle_current">Choose how KIWI matches your system appearance.</string>
     <string name="settings_theme_light">Light</string>
     <string name="settings_theme_dark">Dark</string>
     <string name="settings_theme_system">System</string>
 
     <string name="settings_surface_theme_title">Surface</string>
-    <string name="settings_surface_theme_subtitle_current">Background material of the app. Current: %1$s</string>
+    <string name="settings_surface_theme_subtitle_current">Background material of the app.</string>
     <string name="settings_surface_watery">Watery</string>
     <string name="settings_surface_icy">Icy</string>
     <string name="settings_surface_chrome">Chrome</string>
@@ -433,7 +433,7 @@
         <item quantity="other">%1$d folders</item>
     </plurals>
     <string name="settings_download_format_title">Download music format</string>
-    <string name="settings_download_format_subtitle_current">Preferred codec and container for downloads. Current: %1$s</string>
+    <string name="settings_download_format_subtitle_current">Preferred codec and container for downloads.</string>
     <string name="settings_download_quality_title">Download music quality</string>
 
     <string name="settings_equalizer_subtitle_off">Off</string>
@@ -451,7 +451,7 @@
     <string name="settings_loudness_normalization_loud">Loud (−11 LUFS)</string>
     <string name="settings_equalizer_subtitle_on">On · %1$s</string>
     <string name="settings_streaming_format_title">Streaming music format</string>
-    <string name="settings_streaming_format_subtitle_current">Preferred codec and container for music streaming. Current: %1$s</string>
+    <string name="settings_streaming_format_subtitle_current">Preferred codec and container for music streaming.</string>
     <string name="settings_streaming_quality_title">Streaming music quality</string>
     <string name="settings_subtitle_current">Current: %1$s</string>
     <string name="settings_enable_music_caching_title">Enable music caching</string>
@@ -475,7 +475,7 @@
     <string name="settings_remote_device_name_description">Choose a friendly name to show to other devices on your network when they discover this KIWI instance.</string>
     <string name="settings_remote_device_name_placeholder">e.g. Living Room KIWI</string>
     <string name="settings_remote_device_name_default">device hostname</string>
-    <string name="settings_playback_port_subtitle_current">Port used by the playback proxy server. Current: %1$d</string>
+    <string name="settings_playback_port_subtitle_current">Port used by the playback proxy server.</string>
     <string name="settings_playback_port_description">Choose a port between 1 and 65535.</string>
     <string name="settings_playback_port_placeholder">14769</string>
     <string name="settings_error_whole_number">Enter a valid whole number.</string>

@@ -208,14 +208,8 @@ fun SearchScreen(viewModel: SearchScreenViewModel = koinViewModel()) {
     val focusManager = LocalFocusManager.current
 
     fun playSingleTrack(track: MetadataTrack) {
-        scope.launch {
-            audioPlayerQueue.load(
-                entries = listOf(QueueEntry.StreamingTrack(track = track, url = "")),
-                autoPlay = true,
-                startPosition = 0,
-                collectionEntry = null
-            )
-        }
+        if (isJamGuest) return
+        remotePlaybackController.requestTrackPlay(track)
     }
 
     fun handleTrackOptionsAction(track: MetadataTrack, action: TrackOptionsAction) {
@@ -223,6 +217,7 @@ fun SearchScreen(viewModel: SearchScreenViewModel = koinViewModel()) {
             when (action) {
                 is TrackOptionsAction.StartRadio -> {}
                 is TrackOptionsAction.PlayNext -> {
+                    if (isJamGuest) return@launch
                     val queue = audioPlayerQueue.getQueue()
                     val existing = queue.find { entry ->
                         (entry as? QueueEntry.StreamingTrack)?.track?.id == track.id
@@ -252,6 +247,7 @@ fun SearchScreen(viewModel: SearchScreenViewModel = koinViewModel()) {
                 }
 
                 is TrackOptionsAction.RemoveFromQueue -> {
+                    if (isJamGuest) return@launch
                     val queue = audioPlayerQueue.getQueue()
                     queue.find { entry ->
                         (entry as? QueueEntry.StreamingTrack)?.track?.id == track.id

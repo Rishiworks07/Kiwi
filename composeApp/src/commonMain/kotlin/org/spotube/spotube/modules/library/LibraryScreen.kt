@@ -110,15 +110,15 @@ import compose.icons.FeatherIcons
 import compose.icons.feathericons.Download
 import compose.icons.feathericons.Grid
 import compose.icons.feathericons.List
+import compose.icons.feathericons.MoreVertical
 import compose.icons.feathericons.Upload
 import spotube.composeapp.generated.resources.*
 
 @Composable
 fun LibraryScreen(libraryState: LibraryState = koinInject()) {
     val state by libraryState.uiState.collectAsStateWithLifecycle()
-    val expandedDesktop = getPlatform().isDesktop() &&
-            (currentWindowWidthBreakpoint() isAtLeast WindowBreakpoints.Expanded)
-    val isCompact = currentWindowWidthBreakpoint() isBelow WindowBreakpoints.Expanded
+    val expandedDesktop = currentWindowWidthBreakpoint() isAtLeast WindowBreakpoints.Expanded
+    val isCompact = !expandedDesktop
     val compactDesktop = getPlatform().isDesktop() && isCompact
     val viewMode = state.viewModeOverride ?: defaultLibraryViewMode(isCompact)
     val focusManager = LocalFocusManager.current
@@ -341,7 +341,7 @@ internal fun RowScope.LibraryToolbarActions(
     compactDesktop: Boolean = false,
     expandedSearchWidth: Dp = 300.dp
 ) {
-    val actionModifier = Modifier.size(if (compactDesktop || !expandedDesktop) 34.dp else 40.dp)
+    val actionModifier = Modifier.size(40.dp)
     if (!expandedDesktop && state.searchMode) {
         MillenniumIconButton(
             icon = Iconsax.IconsaxCloseSquare,
@@ -351,41 +351,33 @@ internal fun RowScope.LibraryToolbarActions(
             style = MillenniumIconButtonStyle.Quiet
         )
     } else {
-        if (state.canFilter) {
-            if (expandedDesktop) {
-                LibraryFilterField(
-                    state.searchState,
-                    state.currentTab.filterPlaceholder,
-                    Modifier.width(expandedSearchWidth)
-                )
-            } else {
-                MillenniumIconButton(
-                    icon = Iconsax.IconsaxSearchBroken,
-                    contentDescription = stringResource(Res.string.library_action_search),
-                    onClick = onOpenSearch,
-                    modifier = actionModifier,
-                    style = MillenniumIconButtonStyle.Quiet
-                )
-            }
+        if (state.canFilter && expandedDesktop) {
+            LibraryFilterField(
+                state.searchState,
+                state.currentTab.filterPlaceholder,
+                Modifier.width(expandedSearchWidth)
+            )
         }
         if (state.canFilterSource) {
             LibrarySourceFilterMenu(state, onFilterSource, actionModifier, expandedDesktop)
         }
         if (state.canCreatePlaylist) {
-            MillenniumIconButton(
-                icon = FeatherIcons.Upload,
-                contentDescription = stringResource(Res.string.playlist_transfer_import_action),
-                onClick = onImportPlaylist,
-                modifier = actionModifier,
-                style = MillenniumIconButtonStyle.Quiet
-            )
-            MillenniumIconButton(
-                icon = FeatherIcons.Download,
-                contentDescription = stringResource(Res.string.playlist_transfer_bulk_export_action),
-                onClick = onExportPlaylists,
-                modifier = actionModifier,
-                style = MillenniumIconButtonStyle.Quiet
-            )
+            if (expandedDesktop) {
+                MillenniumIconButton(
+                    icon = FeatherIcons.Upload,
+                    contentDescription = stringResource(Res.string.playlist_transfer_import_action),
+                    onClick = onImportPlaylist,
+                    modifier = actionModifier,
+                    style = MillenniumIconButtonStyle.Quiet
+                )
+                MillenniumIconButton(
+                    icon = FeatherIcons.Download,
+                    contentDescription = stringResource(Res.string.playlist_transfer_bulk_export_action),
+                    onClick = onExportPlaylists,
+                    modifier = actionModifier,
+                    style = MillenniumIconButtonStyle.Quiet
+                )
+            }
             MillenniumIconButton(
                 icon = Iconsax.IconsaxAddSquare,
                 contentDescription = stringResource(Res.string.library_action_create_playlist),
@@ -393,6 +385,37 @@ internal fun RowScope.LibraryToolbarActions(
                 modifier = actionModifier,
                 style = MillenniumIconButtonStyle.Quiet
             )
+            if (!expandedDesktop) {
+                var overflowExpanded by remember { mutableStateOf(false) }
+                MillenniumDropdownMenu(
+                    expanded = overflowExpanded,
+                    onExpandedChange = { overflowExpanded = it },
+                    anchor = {
+                        MillenniumIconButton(
+                            icon = FeatherIcons.MoreVertical,
+                            contentDescription = "More actions",
+                            onClick = { overflowExpanded = true },
+                            modifier = actionModifier,
+                            style = MillenniumIconButtonStyle.Quiet
+                        )
+                    }
+                ) {
+                    MillenniumDropdownMenuItem(
+                        onClick = {
+                            overflowExpanded = false
+                            onImportPlaylist()
+                        },
+                        label = { Text(stringResource(Res.string.playlist_transfer_import_action)) }
+                    )
+                    MillenniumDropdownMenuItem(
+                        onClick = {
+                            overflowExpanded = false
+                            onExportPlaylists()
+                        },
+                        label = { Text(stringResource(Res.string.playlist_transfer_bulk_export_action)) }
+                    )
+                }
+            }
         }
         if (state.canRefresh) {
             MillenniumIconButton(

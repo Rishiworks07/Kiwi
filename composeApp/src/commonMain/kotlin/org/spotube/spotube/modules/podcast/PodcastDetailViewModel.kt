@@ -19,12 +19,16 @@ package org.spotube.spotube.modules.podcast
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import org.spotube.spotube.core.audioplayer.AudioPlayerQueue
 
 data class PodcastDetailUiState(
@@ -75,12 +79,16 @@ class PodcastDetailViewModel(
         initialValue = PodcastDetailUiState(show = initialShow),
     )
 
+    private var loadFeedJob: Job? = null
+    private val subscriptionMutex = Mutex()
+
     init {
         loadFeed()
     }
 
     fun loadFeed() {
-        viewModelScope.launch {
+        loadFeedJob?.cancel()
+        loadFeedJob = viewModelScope.launch {
             isLoadingState.value = true
             loadFailedState.value = false
             val result = repository.fetchFeed(feedUrl, fallbackShow = showState.value)
@@ -100,11 +108,13 @@ class PodcastDetailViewModel(
 
     fun toggleSubscription() {
         viewModelScope.launch {
-            val current = uiState.value
-            if (current.isSubscribed) {
-                repository.unsubscribe(feedUrl)
-            } else {
-                repository.subscribe(current.show)
+            subscriptionMutex.withLock {
+                val subscribed = repository.isSubscribed(feedUrl).first()
+                if (subscribed) {
+                    repository.unsubscribe(feedUrl)
+                } else {
+                    repository.subscribe(showState.value)
+                }
             }
         }
     }

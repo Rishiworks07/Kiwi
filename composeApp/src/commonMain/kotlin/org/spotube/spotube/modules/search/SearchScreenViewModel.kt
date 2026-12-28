@@ -139,7 +139,6 @@ class SearchScreenViewModel(
         queryJob?.cancel()
         queryJob = viewModelScope.launch {
             delay(QUERY_DEBOUNCE_MS)
-            saveRecentSearch(query)
             refreshCurrentSelection(reset = true)
         }
     }
@@ -147,8 +146,11 @@ class SearchScreenViewModel(
     fun applyRecentSearch(query: String) {
         _state.value = _state.value.copy(query = query)
         queryJob?.cancel()
+        viewModelScope.launch {
+            runCatching { saveRecentSearch(query) }
+                .onFailure { if (it is CancellationException) throw it }
+        }
         queryJob = viewModelScope.launch {
-            saveRecentSearch(query)
             refreshCurrentSelection(reset = true)
         }
     }

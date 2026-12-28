@@ -577,7 +577,7 @@ object ContentSlots {
                 descriptionStyle = t.bodyMedium.copy(color = c.muted, lineHeight = t.bodyMedium.lineHeight * 1.2),
                 detailsHeaderPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
                 detailsHeaderStyle = t.labelMedium.copy(fontWeight = FontWeight.SemiBold, color = c.muted),
-                detailsActionSize = 32.dp, detailsIconSize = 16.dp,
+                detailsActionSize = 44.dp, detailsIconSize = 16.dp,
                 logStyle = t.bodySmall.copy(fontFamily = FontFamily.Monospace, color = c.muted),
                 logPadding = 12.dp, logMaxLines = 5,
                 retryHeight = 40.dp, retryIconSize = 18.dp,

@@ -294,9 +294,9 @@ private fun FeaturedCarouselCard(
                     .background(
                         Brush.verticalGradient(
                             colors = listOf(
-                                Color.Black.copy(alpha = 0.30f),
+                                Color.Black.copy(alpha = 0.62f),
                                 Color.Black.copy(alpha = 0.18f),
-                                Color.Black.copy(alpha = 0.72f)
+                                Color.Black.copy(alpha = 0.78f)
                             )
                         )
                     )

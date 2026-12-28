@@ -183,6 +183,7 @@ internal fun FloatingPlayerContent(
                 progress = playerUiState.progress,
                 modifier = Modifier
                     .fillMaxWidth()
+                    .padding(horizontal = 20.dp)
                     .height(root.progressHeight)
             )
             Spacer(modifier = Modifier.height(root.progressSpacing))

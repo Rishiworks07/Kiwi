@@ -606,30 +606,69 @@ internal class StreamProxy(
         }
     }
 
+    private fun resolveManifestUrl(rawUrl: String, baseUrl: String): String {
+        val trimmed = rawUrl.trim()
+        if (trimmed.startsWith("http://", ignoreCase = true) || trimmed.startsWith("https://", ignoreCase = true)) {
+            return trimmed
+        }
+        val cleanBase = baseUrl.substringBefore('#').substringBefore('?')
+        val origin = cleanBase.substringBefore("://") + "://" + cleanBase.substringAfter("://").substringBefore('/')
+        return if (trimmed.startsWith("/")) {
+            "$origin$trimmed"
+        } else {
+            val manifestBase = cleanBase.substringBeforeLast('/')
+            "$manifestBase/$trimmed"
+        }
+    }
+
+    private fun unescapeXmlEntities(raw: String): String =
+        raw.replace("&lt;", "<")
+            .replace("&gt;", ">")
+            .replace("&quot;", "\"")
+            .replace("&apos;", "'")
+            .replace("&amp;", "&")
+
+    private fun escapeXmlAttrValue(raw: String): String =
+        raw.replace("&", "&amp;")
+            .replace("\"", "&quot;")
+            .replace("<", "&lt;")
+            .replace(">", "&gt;")
+
     private fun rewriteHlsManifest(
         manifest: String,
         baseUrl: String,
         serverUrl: String,
         trackId: String
     ): String {
-        val manifestBase = baseUrl.substringBeforeLast('/')
+        val uriAttrRegex = Regex("""URI="([^"]+)"""")
         val lines = manifest.lines()
-        val rewritten = lines.map { line ->
+        val rewritten = lines.map { rawLine ->
+            val line = rawLine.trim()
             when {
-                line.isBlank() || line.startsWith("#") -> line
-                line.startsWith("http") -> {
-                    "${serverUrl}/segment/${trackId}?url=${encodeUrl(line)}"
+                line.isEmpty() -> rawLine
+                line.startsWith("#") -> {
+                    if (line.contains("URI=\"")) {
+                        uriAttrRegex.replace(rawLine) { match ->
+                            val absoluteUrl = resolveManifestUrl(match.groupValues[1], baseUrl)
+                            val endpoint = if (absoluteUrl.substringBefore('?').endsWith(".m3u8", ignoreCase = true)) {
+                                "manifest"
+                            } else {
+                                "segment"
+                            }
+                            """URI="$serverUrl/$endpoint/$trackId?url=${encodeUrl(absoluteUrl)}""""
+                        }
+                    } else {
+                        rawLine
+                    }
                 }
                 else -> {
-                    val absoluteUrl = if (line.startsWith("/")) {
-                        val urlBase =
-                            baseUrl.substringBefore("://") + "://" + baseUrl.substringAfter("://")
-                                .substringBefore('/')
-                        "$urlBase$line"
+                    val absoluteUrl = resolveManifestUrl(line, baseUrl)
+                    val endpoint = if (absoluteUrl.substringBefore('?').endsWith(".m3u8", ignoreCase = true)) {
+                        "manifest"
                     } else {
-                        "$manifestBase/$line"
+                        "segment"
                     }
-                    "${serverUrl}/segment/${trackId}?url=${encodeUrl(absoluteUrl)}"
+                    "$serverUrl/$endpoint/$trackId?url=${encodeUrl(absoluteUrl)}"
                 }
             }
         }
@@ -642,22 +681,24 @@ internal class StreamProxy(
         serverUrl: String,
         trackId: String
     ): String {
-        val manifestBase = baseUrl.substringBeforeLast('/')
         var rewritten = manifest
 
         val urlRegex = Regex("""(BaseURL|SegmentURL|Location)>([^<]+)""")
         rewritten = urlRegex.replace(rewritten) { match ->
             val tag = match.groupValues[1]
-            val url = match.groupValues[2]
-            val absoluteUrl = if (url.startsWith("http")) url else "$manifestBase/$url"
-            "$tag>${serverUrl}/segment/${trackId}?url=${encodeUrl(absoluteUrl)}"
+            val rawUrl = unescapeXmlEntities(match.groupValues[2])
+            val absoluteUrl = resolveManifestUrl(rawUrl, baseUrl)
+            val proxied = "$serverUrl/segment/$trackId?url=${encodeUrl(absoluteUrl)}"
+            "$tag>${escapeXmlAttrValue(proxied)}"
         }
 
-        val srcRegex = Regex("""src="([^"]+)"""")
-        rewritten = srcRegex.replace(rewritten) { match ->
-            val url = match.groupValues[1]
-            val absoluteUrl = if (url.startsWith("http")) url else "$manifestBase/$url"
-            """src="${serverUrl}/segment/${trackId}?url=${encodeUrl(absoluteUrl)}"""
+        val attrRegex = Regex("""\b(src|media|initialization|sourceURL)="([^"]+)"""")
+        rewritten = attrRegex.replace(rewritten) { match ->
+            val attr = match.groupValues[1]
+            val rawUrl = unescapeXmlEntities(match.groupValues[2])
+            val absoluteUrl = resolveManifestUrl(rawUrl, baseUrl)
+            val proxied = "$serverUrl/segment/$trackId?url=${encodeUrl(absoluteUrl)}"
+            """$attr="${escapeXmlAttrValue(proxied)}""""
         }
 
         return rewritten

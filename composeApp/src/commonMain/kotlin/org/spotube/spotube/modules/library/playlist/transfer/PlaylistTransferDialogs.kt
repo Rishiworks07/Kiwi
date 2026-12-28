@@ -19,6 +19,8 @@ package org.spotube.spotube.modules.library.playlist.transfer
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
@@ -144,10 +146,11 @@ fun PlaylistImportDialog(
         title = { Text(dialogTitle, style = AppTheme.typography.titleMedium) },
         dialogTitle = dialogTitle,
         actions = {
-            Row(
+            @OptIn(ExperimentalLayoutApi::class)
+            FlowRow(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
-                verticalAlignment = Alignment.CenterVertically
+                verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 MillenniumButton(
                     onClick = onDismiss,
@@ -255,10 +258,11 @@ fun PlaylistBulkExportDialog(
         title = { Text(dialogTitle, style = AppTheme.typography.titleMedium) },
         dialogTitle = dialogTitle,
         actions = {
-            Row(
+            @OptIn(ExperimentalLayoutApi::class)
+            FlowRow(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
-                verticalAlignment = Alignment.CenterVertically
+                verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 MillenniumButton(
                     onClick = onDismiss,
@@ -399,10 +403,11 @@ fun PlaylistBulkImportDialog(
         title = { Text(dialogTitle, style = AppTheme.typography.titleMedium) },
         dialogTitle = dialogTitle,
         actions = {
-            Row(
+            @OptIn(ExperimentalLayoutApi::class)
+            FlowRow(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
-                verticalAlignment = Alignment.CenterVertically
+                verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 MillenniumButton(
                     onClick = onDismiss,

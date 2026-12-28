@@ -46,8 +46,9 @@ class AudioPlayerQueueRepository(private val database: Database) : QueueStateRep
     }
 
     override suspend fun saveState(state: PersistedQueueState) {
+        val encoded = json.encodeToString(state)
         database.audioPlayerQueueDataStore.edit { preferences ->
-            preferences[DatabaseKeys.AUDIO_PLAYER_QUEUE_STATE_KEY] = json.encodeToString(state)
+            preferences[DatabaseKeys.AUDIO_PLAYER_QUEUE_STATE_KEY] = encoded
         }
     }
 

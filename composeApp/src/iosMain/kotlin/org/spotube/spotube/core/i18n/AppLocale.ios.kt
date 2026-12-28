@@ -20,7 +20,10 @@ package org.spotube.spotube.core.i18n
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.ProvidedValue
 import androidx.compose.runtime.staticCompositionLocalOf
+import platform.Foundation.NSLocale
+import platform.Foundation.NSLocaleCountryCode
 import platform.Foundation.NSUserDefaults
+import platform.Foundation.currentLocale
 
 // Compose (and Compose resources) read NSLocale.preferredLanguages, which honours the
 // app-level AppleLanguages default.
@@ -28,6 +31,9 @@ private const val APPLE_LANGUAGES_KEY = "AppleLanguages"
 private const val SYSTEM_LANGUAGE = "system"
 
 private val LocalAppLocale = staticCompositionLocalOf { SYSTEM_LANGUAGE }
+
+internal actual fun defaultSystemCountryCode(): String? =
+    (NSLocale.currentLocale.objectForKey(NSLocaleCountryCode) as? String)?.takeIf { it.length == 2 }
 
 @Composable
 internal actual fun provideAppLocale(languageTag: String?): ProvidedValue<*> {

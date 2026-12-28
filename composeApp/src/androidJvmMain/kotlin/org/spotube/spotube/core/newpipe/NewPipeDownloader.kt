@@ -24,6 +24,7 @@ import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
 import org.spotube.spotube.core.paths.Paths
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
 import okhttp3.Cookie
@@ -97,7 +98,12 @@ class NewPipeDownloader(private val cookieJar: PersistentCookieJar) : Downloader
 }
 
 class PersistentCookieJar(private val paths: Paths) : CookieJar {
+    private val lock = Any()
     private val cookieStore = mutableMapOf<String, MutableList<Cookie>>()
+    private val persistScope = kotlinx.coroutines.CoroutineScope(
+        kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.IO
+    )
+    private var pendingPersistJob: kotlinx.coroutines.Job? = null
     private val dataStore: DataStore<Preferences> = PreferenceDataStoreFactory.createWithPath(
         produceFile = { "${paths.getApplicationDataDirPath()}/kiwi_cookies.preferences_pb".toPath() }
     )
@@ -108,65 +114,75 @@ class PersistentCookieJar(private val paths: Paths) : CookieJar {
 
     private fun loadCookies() {
         runBlocking {
-            val prefs = dataStore.data.first()
+            val prefs = runCatching { dataStore.data.first() }.getOrNull() ?: return@runBlocking
             val json = prefs[stringPreferencesKey("newpipe_cookies")] ?: return@runBlocking
-            try {
-                val serialized: Map<String, List<String>> = Json.decodeFromString(json)
-                serialized.forEach { (host, cookieStrings) ->
-                    cookieStore[host] = cookieStrings.mapNotNull { s ->
-                        runCatching {
-                            Cookie.parse(
-                                HttpUrl.Builder().scheme("https").host(host).build(), s
-                            )
-                        }.getOrNull()
-                    }.toMutableList()
+            synchronized(lock) {
+                try {
+                    val serialized: Map<String, List<String>> = Json.decodeFromString(json)
+                    serialized.forEach { (host, cookieStrings) ->
+                        cookieStore[host] = cookieStrings.mapNotNull { s ->
+                            runCatching {
+                                Cookie.parse(
+                                    HttpUrl.Builder().scheme("https").host(host).build(), s
+                                )
+                            }.getOrNull()
+                        }.toMutableList()
+                    }
+                } catch (_: Exception) {
+                    cookieStore.clear()
                 }
-            } catch (e: Exception) {
-                cookieStore.clear()
             }
         }
     }
 
-    private fun saveCookies() {
-        runBlocking {
-            dataStore.edit { prefs ->
-                val serialized = cookieStore.mapValues { (_, cookies) ->
-                    cookies.map { cookie ->
-                        "${cookie.name}=${cookie.value}; domain=${cookie.domain}; path=${cookie.path}; ${if (cookie.secure) "Secure" else ""}; ${if (cookie.httpOnly) "HttpOnly" else ""}"
+    private fun scheduleSaveCookies() {
+        val snapshotJson = synchronized(lock) {
+            val serialized = cookieStore.mapValues { (_, cookies) ->
+                cookies.map { cookie ->
+                    "${cookie.name}=${cookie.value}; domain=${cookie.domain}; path=${cookie.path}; ${if (cookie.secure) "Secure" else ""}; ${if (cookie.httpOnly) "HttpOnly" else ""}"
+                }
+            }
+            Json.encodeToString(serialized)
+        }
+        synchronized(lock) {
+            pendingPersistJob?.cancel()
+            pendingPersistJob = persistScope.launch {
+                runCatching {
+                    dataStore.edit { prefs ->
+                        prefs[stringPreferencesKey("newpipe_cookies")] = snapshotJson
                     }
                 }
-                prefs[stringPreferencesKey("newpipe_cookies")] = Json.encodeToString(serialized)
             }
         }
     }
 
     override fun saveFromResponse(url: HttpUrl, cookies: List<Cookie>) {
         val host = url.host
-        val hostCookies = cookieStore.getOrPut(host) { mutableListOf() }
-
-        for (newCookie in cookies) {
-            val existingIndex =
-                hostCookies.indexOfFirst { it.name == newCookie.name && it.path == newCookie.path }
-            if (existingIndex >= 0) {
-                hostCookies[existingIndex] = newCookie
-            } else {
-                hostCookies.add(newCookie)
+        val now = System.currentTimeMillis()
+        synchronized(lock) {
+            val hostCookies = cookieStore.getOrPut(host) { mutableListOf() }
+            for (newCookie in cookies) {
+                val existingIndex =
+                    hostCookies.indexOfFirst { it.name == newCookie.name && it.path == newCookie.path }
+                if (existingIndex >= 0) {
+                    hostCookies[existingIndex] = newCookie
+                } else {
+                    hostCookies.add(newCookie)
+                }
             }
+            hostCookies.removeAll { it.expiresAt < now }
         }
-
-        hostCookies.removeAll { it.expiresAt < System.currentTimeMillis() }
-
-        saveCookies()
+        scheduleSaveCookies()
     }
 
     override fun loadForRequest(url: HttpUrl): List<Cookie> {
         val host = url.host
-        val hostCookies = cookieStore[host] ?: return emptyList()
-
-        val validCookies = hostCookies.filter { cookie ->
-            cookie.matches(url) && cookie.expiresAt >= System.currentTimeMillis()
+        val now = System.currentTimeMillis()
+        return synchronized(lock) {
+            val hostCookies = cookieStore[host] ?: return@synchronized emptyList()
+            hostCookies.filter { cookie ->
+                cookie.matches(url) && cookie.expiresAt >= now
+            }
         }
-
-        return validCookies
     }
 }

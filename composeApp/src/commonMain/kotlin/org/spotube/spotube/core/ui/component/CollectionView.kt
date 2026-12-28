@@ -349,9 +349,9 @@ private fun CollectionTopNumberedCards(
                         .background(
                             Brush.verticalGradient(
                                 colors = listOf(
-                                    Color.Black.copy(alpha = 0.35f),
+                                    Color.Black.copy(alpha = 0.62f),
                                     Color.Transparent,
-                                    Color.Black.copy(alpha = 0.72f)
+                                    Color.Black.copy(alpha = 0.78f)
                                 )
                             )
                         )

@@ -63,18 +63,16 @@ import spotube.composeapp.generated.resources.*
 fun TrackCard(
     track: MetadataTrack,
     modifier: Modifier = Modifier,
-    audioPlayerQueue: AudioPlayerQueue = koinInject(),
+    remotePlaybackController: org.spotube.spotube.core.remote.RemotePlaybackController = koinInject(),
     downloadManager: DownloadManager = koinInject(),
     navigationCommands: NavigationCommands = koinInject(),
     shareService: ShareService = koinInject()) {
-    val scope = rememberCoroutineScope()
-    val queueEntry = QueueEntry.StreamingTrack(track = track, url = "")
     val extraMenuItems = buildList {
         add(
             AdaptiveMenuItem(
                 icon = Iconsax.IconsaxNext,
                 label = stringResource(Res.string.track_options_play_next),
-                onClick = { scope.launch { audioPlayerQueue.addAllAfterCurrent(listOf(queueEntry)) } }
+                onClick = { remotePlaybackController.requestTrackPlayNext(track) }
             )
         )
         add(
@@ -84,7 +82,7 @@ fun TrackCard(
                 onClick = { downloadManager.enqueue(track) }
             )
         )
-        track.album?.let { album ->
+        track.album?.takeIf { it.id.isNotBlank() }?.let { album ->
             add(
                 AdaptiveMenuItem(
                     icon = Iconsax.IconsaxCd,
@@ -117,20 +115,8 @@ fun TrackCard(
         title = track.title,
         subtitle = track.artists.joinToString { it.name },
         imageURL = (track.album?.thumbnails ?: track.thumbnails)?.firstOrNull()?.url,
-        onPlay = {
-            scope.launch {
-                audioPlayerQueue.load(
-                    entries = listOf(queueEntry),
-                    autoPlay = true,
-                    startPosition = 0,
-                    collectionEntry = null)
-            }
-        },
-        onAddToQueue = {
-            scope.launch {
-                audioPlayerQueue.addToQueue(queueEntry)
-            }
-        },
+        onPlay = { remotePlaybackController.requestTrackPlay(track) },
+        onAddToQueue = { remotePlaybackController.requestTrackAddToQueue(track) },
         modifier = modifier,
         extraMenuItems = extraMenuItems
     )

@@ -162,12 +162,23 @@ class RealNewPipeAudioAPI : AudioAPI, KoinComponent {
         )
     )
 
+    private fun extractYouTubeVideoId(rawUrl: String): String? {
+        val parsed = runCatching { io.ktor.http.Url(rawUrl) }.getOrNull() ?: return null
+        val host = parsed.host.lowercase()
+        val candidate = when {
+            host == "youtu.be" -> parsed.encodedPath.trim('/').substringBefore('/')
+            host == "youtube.com" || host.endsWith(".youtube.com") -> {
+                parsed.parameters["v"]
+                    ?: Regex("^/(?:shorts|embed|live)/([^/]+)").find(parsed.encodedPath)?.groupValues?.get(1)
+            }
+            else -> null
+        }
+        return candidate?.takeIf { youtubeIDRegex.matches(it) }
+    }
+
     override suspend fun getStreamsByTrack(track: MetadataTrack): List<AudioSource> {
-        val isYouTubeUrl =
-            track.externalUri != null && (track.externalUri!!.contains("youtube.com") || track.externalUri!!.contains(
-                "youtu.be"
-            ))
-        val isYouTubeID = track.id.matches(youtubeIDRegex)
+        val directVideoId = track.id.takeIf { youtubeIDRegex.matches(it) }
+            ?: track.externalUri?.let(::extractYouTubeVideoId)
 
         logger.i {
             "Searching streams for track(${track.id}): ${track.title} by ${
@@ -176,24 +187,32 @@ class RealNewPipeAudioAPI : AudioAPI, KoinComponent {
                 ) { it.name }
             }"
         }
-        if (isYouTubeID || isYouTubeUrl) {
-            logger.i { "Track has YouTube ID or URL, fetching video info directly" }
-            return newPipeService.getVideoInfo(track.id).let { videoInfo ->
-                listOf(
+        if (directVideoId != null) {
+            logger.i { "Track has YouTube ID ($directVideoId), fetching video info directly" }
+            val direct = runCatching { newPipeService.getVideoInfo(directVideoId) }
+                .onFailure {
+                    if (it is kotlinx.coroutines.CancellationException) throw it
+                    logger.w(it) { "Direct YouTube lookup failed for $directVideoId; falling back to search" }
+                }
+                .getOrNull()
+            if (direct != null) {
+                return listOf(
                     AudioSource.Streamed(
-                        id = videoInfo.id,
-                        title = videoInfo.title,
-                        artist = videoInfo.uploader,
+                        id = direct.id,
+                        title = direct.title,
+                        artist = direct.uploader,
                         album = null,
                         thumbnails = listOf(
                             Thumbnail(
-                                url = videoInfo.thumbnailUrl,
+                                url = direct.thumbnailUrl,
                                 width = 300,
-                                height = 300)
+                                height = 300
+                            )
                         ),
-                        externalUri = "https://www.youtube.com/watch?v=${videoInfo.id}",
+                        externalUri = "https://www.youtube.com/watch?v=${direct.id}",
                         confidence = 1.0f,
-                        streams = videoInfo.audioStreams)
+                        streams = direct.audioStreams
+                    )
                 )
             }
         }

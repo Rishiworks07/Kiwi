@@ -161,7 +161,7 @@ fun AppSidebar(
                                             onClick = {
                                                 if (item.route == Routes.Library) {
                                                     (item.data as? LibraryTab)?.let {
-                                                        libraryState.currentTab.value = it
+                                                        libraryState.onTabSelected(it)
                                                     }
                                                 }
                                                 navigator.navigate(item.route)

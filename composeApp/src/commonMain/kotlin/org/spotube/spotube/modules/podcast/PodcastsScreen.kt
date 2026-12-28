@@ -39,6 +39,11 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -103,12 +108,24 @@ fun PodcastsScreen(
                 placeholder = stringResource(Res.string.podcasts_search_placeholder),
                 minimumHeight = 40.dp,
                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
-                modifier = Modifier.weight(1f),
+                modifier = Modifier
+                    .weight(1f)
+                    .onPreviewKeyEvent { event ->
+                        if (event.type == KeyEventType.KeyDown &&
+                            (event.key == Key.Enter || event.key == Key.NumPadEnter)
+                        ) {
+                            keyboardController?.hide()
+                            viewModel.submit()
+                            true
+                        } else {
+                            false
+                        }
+                    },
             )
             if (state.query.isNotEmpty()) {
                 MillenniumIconButton(
                     icon = Iconsax.IconsaxCloseSquare,
-                    contentDescription = null,
+                    contentDescription = "Clear search",
                     onClick = viewModel::clearSearch,
                     style = MillenniumIconButtonStyle.Quiet,
                 )
@@ -350,7 +367,7 @@ private fun PodcastResultRow(
             }
             MillenniumButton(
                 onClick = onToggleSubscribe,
-                minSize = DpSize(0.dp, 34.dp),
+                minSize = DpSize(0.dp, 40.dp),
                 padding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
                 style = if (subscribed) MillenniumButtonStyle.Secondary else MillenniumButtonStyle.Primary,
             ) {

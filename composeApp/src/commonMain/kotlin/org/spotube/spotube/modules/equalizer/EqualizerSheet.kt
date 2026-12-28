@@ -26,6 +26,8 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.size
@@ -119,10 +121,10 @@ fun EqualizerSheet(
         title = { Text(title, style = AppTheme.typography.titleMedium) },
         dialogTitle = title,
         actions = {
-            // One row on both the dialog and the bottom sheet (which would otherwise stack them).
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
+            @OptIn(ExperimentalLayoutApi::class)
+            FlowRow(
                 horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
                 modifier = Modifier.fillMaxWidth()) {
                 state.selectedSavedPreset?.let { selected ->
                     MillenniumButton(
@@ -168,15 +170,15 @@ private fun EqualizerContent(state: EqualizerUiState, viewModel: EqualizerViewMo
             style = AppTheme.typography.bodySmall,
             color = AppTheme.colors.onSurfaceVariant)
 
-        Row(
+        @OptIn(ExperimentalLayoutApi::class)
+        FlowRow(
             modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalArrangement = Arrangement.spacedBy(8.dp)) {
             MillenniumSwitch(
                 checked = state.enabled,
                 onCheckedChange = viewModel::setEnabled,
                 label = stringResource(Res.string.player_equalizer_enable))
-            Spacer(Modifier.weight(1f))
             PresetPicker(state = state, viewModel = viewModel)
         }
 

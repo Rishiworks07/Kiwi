@@ -24,6 +24,9 @@ import org.spotube.millennium.composables.MillenniumIconButtonStyle
 import androidx.compose.foundation.lazy.LazyListScope
 
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
+import kotlinx.coroutines.launch
 import compose.icons.FeatherIcons
 import compose.icons.feathericons.Folder
 import compose.icons.feathericons.HardDrive
@@ -124,7 +127,56 @@ internal fun LazyListScope.cacheSection(
                         }
                     }
                 )
+            },
+            {
+                CacheSizeAndClearCard()
             })
+    )
+}
+
+@Composable
+private fun CacheSizeAndClearCard() {
+    val cacheManager = org.koin.compose.koinInject<org.spotube.spotube.core.server.CacheManager>()
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    var sizeBytes by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf<Long?>(null) }
+    var clearing by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
+
+    androidx.compose.runtime.LaunchedEffect(cacheManager) {
+        sizeBytes = runCatching { cacheManager.totalCacheSizeBytes() }.getOrDefault(0L)
+    }
+
+    val formattedSize = sizeBytes?.let { bytes ->
+        when {
+            bytes < 1024L -> "$bytes B"
+            bytes < 1024L * 1024L -> "${bytes / 1024L} KB"
+            else -> "${(bytes * 10L / (1024L * 1024L)) / 10.0} MB"
+        }
+    } ?: "Calculating…"
+
+    SettingCardItem(
+        title = "Cached audio",
+        subtitle = formattedSize,
+        icon = {
+            SettingsItemIcon(Iconsax.IconsaxDocumentDownload, "Cached audio")
+        },
+        trailingContent = {
+            org.spotube.millennium.composables.MillenniumButton(
+                onClick = {
+                    if (clearing) return@MillenniumButton
+                    clearing = true
+                    scope.launch {
+                        runCatching { cacheManager.clearCache() }
+                        sizeBytes = runCatching { cacheManager.totalCacheSizeBytes() }.getOrDefault(0L)
+                        clearing = false
+                    }
+                },
+                enabled = !clearing && (sizeBytes ?: 0L) > 0L,
+                loading = clearing,
+                style = org.spotube.millennium.composables.MillenniumButtonStyle.Secondary
+            ) {
+                com.composeunstyled.Text("Clear cache")
+            }
+        }
     )
 }
 

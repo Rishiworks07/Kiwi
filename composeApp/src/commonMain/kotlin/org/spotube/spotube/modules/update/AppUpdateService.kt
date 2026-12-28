@@ -59,29 +59,42 @@ class AppUpdateService(
         }
     }
 
-    private suspend fun checkForUpdate() {
+    private suspend fun checkForUpdate(force: Boolean = false): String {
         try {
             // Read directly from DataStore so the check honors persisted preferences,
             // rather than the repository StateFlow's default value during startup.
             val settings = settingsRepository.getCurrentSettings()
-            if (!settings.autoCheckForUpdates) return
+            if (!force && !settings.autoCheckForUpdates) return ""
 
             val currentVersion = AppReleaseSelector.parseTag(AppBuildInfo.VERSION)
-                ?: return logger.w { "Ignoring update check for invalid app version: ${AppBuildInfo.VERSION}" }
+                ?: run {
+                    logger.w { "Ignoring update check for invalid app version: ${AppBuildInfo.VERSION}" }
+                    return "Invalid app version"
+                }
 
             val releases = json.decodeFromString<List<GitHubRelease>>(
-                github.get(AppBuildInfo.RELEASES_API_URL, GitHubTtl.UPDATE_CHECK, background = true).successBody())
+                github.get(AppBuildInfo.RELEASES_API_URL, GitHubTtl.UPDATE_CHECK, background = !force).successBody()
+            )
 
-            val release = AppReleaseSelector.select(currentVersion, releases, settings.ignoredAppUpdateVersion)
+            val ignored = if (force) null else settings.ignoredAppUpdateVersion
+            val release = AppReleaseSelector.select(currentVersion, releases, ignored)
             if (release != null) {
                 _availableUpdate.value = AvailableAppUpdate(
                     tag = release.tagName,
-                    releaseNotesMarkdown = release.body.orEmpty())
+                    releaseNotesMarkdown = release.body.orEmpty()
+                )
+                return "Update available: ${release.tagName}"
             }
+            return "You're up to date (${AppBuildInfo.VERSION})"
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
         } catch (e: Exception) {
             logger.w(e) { "Failed to check for app updates" }
+            return "Couldn't check for updates"
         }
     }
+
+    suspend fun checkForUpdatesNow(): String = checkForUpdate(force = true)
 
     fun ignoreUpdate() {
         val update = _availableUpdate.value ?: return
