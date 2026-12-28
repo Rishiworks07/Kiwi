@@ -86,7 +86,13 @@ fun LibraryPlaylistsScreen(
             else -> {
                 Column(Modifier.weight(1f)) {
                     // Local playlists still work without an account; only the online half needs it.
-                    if (data?.onlineAvailable == false) {
+                    if (data?.onlineError != null) {
+                        org.spotube.spotube.modules.library.LibraryOfflineNotice(
+                            message = data.onlineError.orEmpty(),
+                            onRetry = viewModel::refresh,
+                            modifier = Modifier.padding(bottom = 12.dp)
+                        )
+                    } else if (data?.onlineAvailable == false) {
                         LibraryOnlineHint(
                             stringResource(Res.string.library_online_hint_playlists),
                             Modifier.padding(bottom = 12.dp)

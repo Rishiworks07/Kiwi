@@ -52,6 +52,7 @@ import org.spotube.millennium.composables.MillenniumButtonStyle
 import org.spotube.millennium.composables.MillenniumCard
 import org.spotube.millennium.composables.MillenniumIconButton
 import org.spotube.millennium.composables.MillenniumIconButtonStyle
+import org.spotube.millennium.composables.MillenniumSpokeSpinner
 import org.spotube.spotube.core.navigation.NavigationCommands
 import org.spotube.spotube.core.ui.component.ApplicationMainBar
 import org.spotube.spotube.core.ui.component.cards.MediaArtwork
@@ -99,7 +100,7 @@ fun PodcastDetailScreen(
             actions = {
                 MillenniumIconButton(
                     icon = Iconsax.IconsaxRefreshRight,
-                    contentDescription = stringResource(Res.string.podcasts_retry),
+                    contentDescription = "Refresh",
                     loading = state.isLoading,
                     onClick = viewModel::loadFeed,
                     style = MillenniumIconButtonStyle.Quiet,
@@ -211,6 +212,16 @@ fun PodcastDetailScreen(
                 }
 
                 when {
+                    state.isLoading && state.episodes.isEmpty() -> {
+                        item(key = "podcast_loading") {
+                            Box(
+                                modifier = Modifier.fillMaxWidth().padding(vertical = 48.dp),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                MillenniumSpokeSpinner(size = 28.dp)
+                            }
+                        }
+                    }
                     state.loadFailed && state.episodes.isEmpty() -> {
                         item(key = "podcast_error") {
                             MediaEmptyState(
@@ -278,11 +289,14 @@ private fun PodcastEpisodeRow(
         .joinToString(" • ")
 
     MillenniumCard(
-        modifier = Modifier.fillMaxWidth().clickable(onClick = onPlay),
-        contentPadding = PaddingValues(14.dp),
+        modifier = Modifier.fillMaxWidth(),
+        contentPadding = PaddingValues(0.dp),
     ) {
         Row(
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier
+                .fillMaxWidth()
+                .clickable(onClick = onPlay)
+                .padding(14.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {

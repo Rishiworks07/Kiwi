@@ -21,18 +21,24 @@ import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.edit
 import io.ktor.client.request.get
+import io.ktor.client.request.header
 import io.ktor.client.request.parameter
 import io.ktor.client.statement.bodyAsText
+import io.ktor.http.HttpHeaders
 import io.ktor.http.isSuccess
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
+import org.spotube.spotube.AppBuildInfo
 import org.spotube.spotube.core.db.DatabaseKeys
 import org.spotube.spotube.core.network.HttpClientFactory
 import org.spotube.spotube.core.network.HttpJson
+import org.spotube.spotube.core.ui.misc.AppErrorMapper
 import kotlin.time.Clock
 
 /**
@@ -88,6 +94,8 @@ class PodcastRepository(
         if (trimmed.isEmpty()) return Result.success(emptyList())
         return try {
             val response = httpClientFactory.default.get(ITUNES_SEARCH_URL) {
+                header(HttpHeaders.UserAgent, PODCAST_USER_AGENT)
+                header(HttpHeaders.Accept, "application/json")
                 parameter("media", "podcast")
                 parameter("entity", "podcast")
                 parameter("limit", SEARCH_LIMIT)
@@ -96,7 +104,9 @@ class PodcastRepository(
             if (!response.status.isSuccess()) {
                 return Result.failure(IllegalStateException("Search failed (HTTP ${response.status.value})"))
             }
-            val parsed = json.decodeFromString<ItunesSearchResponse>(response.bodyAsText())
+            val parsed = withContext(Dispatchers.Default) {
+                json.decodeFromString<ItunesSearchResponse>(response.bodyAsText())
+            }
             val shows = parsed.results.mapNotNull { item ->
                 val feedUrl = item.feedUrl?.trim()?.takeIf(::isSafeHttpUrl) ?: return@mapNotNull null
                 val title = item.collectionName?.trim().orEmpty().ifEmpty { return@mapNotNull null }
@@ -115,7 +125,7 @@ class PodcastRepository(
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            Result.failure(e)
+            Result.failure(IllegalStateException(AppErrorMapper.friendlySummary(e.message), e))
         }
     }
 
@@ -125,17 +135,22 @@ class PodcastRepository(
             return Result.failure(IllegalArgumentException("Invalid RSS feed URL"))
         }
         return try {
-            val response = httpClientFactory.default.get(normalized)
+            val response = httpClientFactory.default.get(normalized) {
+                header(HttpHeaders.UserAgent, PODCAST_USER_AGENT)
+                header(HttpHeaders.Accept, RSS_ACCEPT_HEADER)
+            }
             if (!response.status.isSuccess()) {
                 return Result.failure(IllegalStateException("Feed returned HTTP ${response.status.value}"))
             }
             val xml = response.bodyAsText()
-            val feed = PodcastFeedParser.parse(normalized, xml, fallbackShow)
+            val feed = withContext(Dispatchers.Default) {
+                PodcastFeedParser.parse(normalized, xml, fallbackShow)
+            }
             Result.success(feed)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            Result.failure(e)
+            Result.failure(IllegalStateException(AppErrorMapper.friendlySummary(e.message), e))
         }
     }
 
@@ -166,5 +181,7 @@ class PodcastRepository(
     private companion object {
         const val ITUNES_SEARCH_URL = "https://itunes.apple.com/search"
         const val SEARCH_LIMIT = 20
+        val PODCAST_USER_AGENT = "KIWI/${AppBuildInfo.VERSION}"
+        const val RSS_ACCEPT_HEADER = "application/rss+xml, application/xml, text/xml;q=0.9, */*;q=0.8"
     }
 }

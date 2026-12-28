@@ -34,6 +34,7 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import okio.FileSystem
+import okio.ByteString.Companion.encodeUtf8
 import okio.Path
 import okio.Path.Companion.toPath
 import okio.SYSTEM
@@ -65,8 +66,24 @@ class CacheManager(
     /** Ids of tracks whose audio was just stored completely (track analysis picks them up). */
     val committed: kotlinx.coroutines.flow.SharedFlow<String> = _committed
 
-    companion object {
+    internal companion object {
         private val cacheIndexFileName = "cache_index.json".toPath()
+
+        fun buildCacheFilename(
+            track: MetadataTrack,
+            contentType: String?,
+            extensionForContentType: (String?) -> String,
+        ): String {
+            val artists = track.artists.joinToString(", ") { it.name }.sanitizeFilenamePart()
+            val title = track.title.sanitizeFilenamePart()
+            val ext = extensionForContentType(contentType)
+            val idHash = track.id.encodeUtf8().sha256().hex().take(12)
+            val base = "$artists - $title".take(140).trimEnd(' ', '-', '.')
+            return "$base-$idHash.$ext"
+        }
+
+        private fun String.sanitizeFilenamePart(): String =
+            replace(Regex("""[\\/:*?"<>|]"""), "_").trim()
     }
 
     private fun resolveCacheFolder(): String? {
@@ -100,10 +117,13 @@ class CacheManager(
 
     fun writeCacheIndex(index: CacheIndex) {
         val indexPath = getCacheIndexPath()
-        fileSystem.createDirectories(indexPath.parent ?: resolveCacheDir())
-        fileSystem.sink(indexPath).buffer().use { sink ->
+        val parent = indexPath.parent ?: resolveCacheDir()
+        fileSystem.createDirectories(parent)
+        val tmpPath = parent / "${indexPath.name}.tmp".toPath()
+        fileSystem.sink(tmpPath).buffer().use { sink ->
             sink.writeUtf8(json.encodeToString(index))
         }
+        fileSystem.atomicMove(tmpPath, indexPath)
     }
 
     fun findCachedEntry(trackId: String): Pair<Path, CacheEntry>? {
@@ -134,12 +154,8 @@ class CacheManager(
         }
     }
 
-    fun resolveCacheFilename(track: MetadataTrack, contentType: String?): String {
-        val artists = track.artists.joinToString(", ") { it.name }.sanitizeFilenamePart()
-        val title = track.title.sanitizeFilenamePart()
-        val ext = contentTypeToExtension(contentType)
-        return "$artists - $title.$ext"
-    }
+    fun resolveCacheFilename(track: MetadataTrack, contentType: String?): String =
+        buildCacheFilename(track, contentType, ::contentTypeToExtension)
 
     suspend fun evictIfNeeded() {
         val limitMB = resolveSizeLimitMB()

@@ -26,5 +26,10 @@
     <string>_http._tcp</string>
     <string>_kiwi-ctrl._tcp</string>
     </array>
+    <key>NSAppTransportSecurity</key>
+    <dict>
+        <key>NSAllowsArbitraryLoadsInMedia</key>
+        <true/>
+    </dict>
 </dict>
 </plist>

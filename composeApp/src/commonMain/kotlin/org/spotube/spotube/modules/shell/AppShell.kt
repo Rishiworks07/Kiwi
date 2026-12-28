@@ -86,6 +86,7 @@ import com.composeunstyled.UnstyledBottomSheet
 import com.composeunstyled.rememberBottomSheetState
 import dev.chrisbanes.haze.hazeSource
 import dev.chrisbanes.haze.rememberHazeState
+import org.spotube.spotube.core.audioplayer.AudioPlayerQueue
 import org.spotube.spotube.core.navigation.NavigationCommands
 import org.spotube.spotube.core.navigation.NavigationState
 import org.spotube.spotube.core.navigation.Navigator
@@ -124,11 +125,17 @@ fun AppShell(
 ) {
     val navigatorCommands: NavigationCommands = koinInject()
     val remotePlaybackController: RemotePlaybackController = koinInject()
+    val audioPlayerQueue: AudioPlayerQueue = koinInject()
     val appShortcuts: AppShortcuts = koinInject()
     val shortcutFocus = remember { FocusRequester() }
     val snackbarHostState = remember { MillenniumSnackbarHostState() }
     LaunchedEffect(remotePlaybackController) {
         remotePlaybackController.events.collect { message ->
+            snackbarHostState.showSnackbar(message)
+        }
+    }
+    LaunchedEffect(audioPlayerQueue) {
+        audioPlayerQueue.playbackErrorFlow.collect { message ->
             snackbarHostState.showSnackbar(message)
         }
     }

@@ -55,6 +55,7 @@ import org.spotube.spotube.core.ui.theming.engine.AppState
 import org.spotube.spotube.core.ui.theming.engine.PlayersSlots
 import org.spotube.millennium.composables.MillenniumSnackbarHost
 import org.spotube.millennium.composables.MillenniumSnackbarHostState
+import org.spotube.millennium.composables.MillenniumSpokeSpinner
 import org.spotube.millennium.composables.MillenniumIconButton
 import org.spotube.millennium.composables.MillenniumIconButtonStyle
 import org.spotube.millennium.composables.MillenniumModalBottomSheet
@@ -263,7 +264,7 @@ fun AppExpandedPlayer(
 
     fun onPlayPause() {
         scope.launch {
-            if (playerUiState.isPlaying) {
+            if (playerUiState.isPlaying || playerUiState.isBuffering) {
                 audioPlayer.pause()
             } else {
                 audioPlayer.play()
@@ -621,12 +622,16 @@ fun AppExpandedPlayer(
                         onClick = ::onPlayPause,
                         style = MillenniumIconButtonStyle.Primary
                     ) {
-                        AppIcon(
-                            if (playerUiState.isPlaying) Iconsax.IconsaxPause else Iconsax.IconsaxPlay,
-                            contentDescription = stringResource(if (playerUiState.isPlaying) Res.string.player_pause_content_description else Res.string.player_play_content_description),
-                            modifier = Modifier.size(transport.playIconSize),
-                            tint = LocalTextStyle.current.color
-                        )
+                        if (playerUiState.isBuffering) {
+                            MillenniumSpokeSpinner(size = transport.playIconSize)
+                        } else {
+                            AppIcon(
+                                if (playerUiState.isPlaying) Iconsax.IconsaxPause else Iconsax.IconsaxPlay,
+                                contentDescription = stringResource(if (playerUiState.isPlaying) Res.string.player_pause_content_description else Res.string.player_play_content_description),
+                                modifier = Modifier.size(transport.playIconSize),
+                                tint = LocalTextStyle.current.color
+                            )
+                        }
                     }
                     MillenniumIconButton(
                         onClick = ::onSkipNext,
@@ -697,40 +702,48 @@ private fun LyricsPreviewCard(
 
     val lyrics = AppComponents.slot(PlayersSlots.ExpandedPlayerLyrics)[AppState.Default]
     MillenniumCard(
-        modifier = modifier.clickable(onClick = onExpand),
-        contentPadding = lyrics.contentPadding,
-        contentSpacing = lyrics.contentSpacing,
+        modifier = modifier,
+        contentPadding = PaddingValues(0.dp),
+        contentSpacing = 0.dp,
         shadowElevation = lyrics.shadowElevation
     ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Text(
-                text = stringResource(Res.string.player_lyrics),
-                style = lyrics.titleStyle
-            )
-            MillenniumIconButton(
-                onClick = onExpand,
-                style = MillenniumIconButtonStyle.Quiet
-            ) {
-                AppIcon(
-                    Iconsax.IconsaxArrowSquareUp,
-                    contentDescription = stringResource(Res.string.player_expand_lyrics_content_description),
-                    tint = lyrics.iconTint
-                )
-            }
-        }
-
-        // Passive preview: no onLineClick, so lines never seek playback.
-        SyncedLyricsList(
-            lines = syncedLyrics,
-            currentIndex = uiState.currentIndex,
+        Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(lyrics.previewHeight)
-        )
+                .clickable(onClick = onExpand)
+                .padding(lyrics.contentPadding),
+            verticalArrangement = Arrangement.spacedBy(lyrics.contentSpacing)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = stringResource(Res.string.player_lyrics),
+                    style = lyrics.titleStyle
+                )
+                MillenniumIconButton(
+                    onClick = onExpand,
+                    style = MillenniumIconButtonStyle.Quiet
+                ) {
+                    AppIcon(
+                        Iconsax.IconsaxArrowSquareUp,
+                        contentDescription = stringResource(Res.string.player_expand_lyrics_content_description),
+                        tint = lyrics.iconTint
+                    )
+                }
+            }
+
+            // Passive preview: no onLineClick, so lines never seek playback.
+            SyncedLyricsList(
+                lines = syncedLyrics,
+                currentIndex = uiState.currentIndex,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(lyrics.previewHeight)
+            )
+        }
     }
 }
 
@@ -743,12 +756,16 @@ private fun OptionTile(
 ) {
     val tile = AppComponents.slot(PlayersSlots.ExpandedPlayerOptionTile)[AppState.Default]
     MillenniumCard(
-        modifier = modifier
-            .aspectRatio(1f)
-            .clickable(onClick = onClick),
-        contentPadding = tile.contentPadding
+        modifier = modifier.aspectRatio(1f),
+        contentPadding = PaddingValues(0.dp)
     ) {
-        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+        Box(
+            Modifier
+                .fillMaxSize()
+                .clickable(onClick = onClick)
+                .padding(tile.contentPadding),
+            contentAlignment = Alignment.Center
+        ) {
             Column(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.Center
@@ -794,10 +811,16 @@ private fun DownloadOptionTile(
     }
 
     MillenniumCard(
-        modifier = Modifier.aspectRatio(1f).clickable(onClick = onClick),
-        contentPadding = tile.contentPadding
+        modifier = Modifier.aspectRatio(1f),
+        contentPadding = PaddingValues(0.dp)
     ) {
-        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+        Box(
+            Modifier
+                .fillMaxSize()
+                .clickable(onClick = onClick)
+                .padding(tile.contentPadding),
+            contentAlignment = Alignment.Center
+        ) {
             Column(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.Center

@@ -31,8 +31,11 @@ import androidx.media3.common.MediaMetadata
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.DefaultHttpDataSource
+import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.Renderer
+import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.exoplayer.audio.AudioRendererEventListener
 import androidx.media3.exoplayer.mediacodec.MediaCodecSelector
 import androidx.media3.common.Timeline
@@ -244,7 +247,27 @@ actual class AudioPlayer actual constructor(context: Any) : AudioPlayerInterface
             .build()
     }
 
+    @OptIn(UnstableApi::class)
+    private val httpDataSourceFactory = DefaultHttpDataSource.Factory()
+        .setConnectTimeoutMs(15_000)
+        // Local stream proxy may resolve metadata/ISRC/NewPipe before returning headers;
+        // Media3's 8 s default read timeout trips premature errors on slow networks.
+        .setReadTimeoutMs(35_000)
+        .setAllowCrossProtocolRedirects(true)
+
+    @OptIn(UnstableApi::class)
     private val exoPlayer: ExoPlayer = ExoPlayer.Builder(appContext, renderersFactory)
+        .setMediaSourceFactory(DefaultMediaSourceFactory(appContext).setDataSourceFactory(httpDataSourceFactory))
+        .setLoadControl(
+            DefaultLoadControl.Builder()
+                .setBufferDurationsMs(
+                    /* minBufferMs = */ 15_000,
+                    /* maxBufferMs = */ 60_000,
+                    /* bufferForPlaybackMs = */ 2_000,
+                    /* bufferForPlaybackAfterRebufferMs = */ 4_000,
+                )
+                .build()
+        )
         .setAudioAttributes(
             AudioAttributes.Builder()
                 .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)
@@ -553,6 +576,8 @@ actual class AudioPlayer actual constructor(context: Any) : AudioPlayerInterface
             _playlist.tryEmit(currentPlaylist.toList())
 
             if (playlist.isEmpty()) {
+                exoPlayer.stop()
+                exoPlayer.clearMediaItems()
                 _playerState.tryEmit(PlayerState.IDLE)
                 _currentMediaItem.tryEmit(null)
                 _position.tryEmit(Duration.ZERO)

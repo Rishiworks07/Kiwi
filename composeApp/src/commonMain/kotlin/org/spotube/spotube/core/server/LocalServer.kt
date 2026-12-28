@@ -64,11 +64,13 @@ class LocalServer(
 
     val logger by injectLogger<LocalServer>()
     private val httpClient = httpClientFactory.create {
-        // A stalled upstream connection must not wedge an engine thread
-        // forever. Only the connect phase is bounded — the proxy streams long
-        // audio bodies, so request/socket timeouts would cut playback short.
+        // A stalled upstream connection must not wedge an engine thread forever.
+        // The proxy streams long audio bodies, so requestTimeoutMillis stays unbounded
+        // while connectTimeoutMillis and socketTimeoutMillis catch silent stalls.
         install(HttpTimeout) {
             connectTimeoutMillis = 10_000
+            socketTimeoutMillis = 25_000
+            requestTimeoutMillis = Long.MAX_VALUE
         }
     }
 

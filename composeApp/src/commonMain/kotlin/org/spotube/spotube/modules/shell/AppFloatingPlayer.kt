@@ -22,6 +22,7 @@ import org.spotube.spotube.core.ui.theming.AppIcon
 import org.spotube.millennium.composables.MillenniumIconButton
 import org.spotube.millennium.composables.MillenniumIconButtonStyle
 import org.spotube.millennium.composables.MillenniumProgress
+import org.spotube.millennium.composables.MillenniumSpokeSpinner
 import org.spotube.millennium.theme.millenniumSurface
 import org.spotube.millennium.theme.MillenniumTheme
 import androidx.compose.animation.AnimatedVisibilityScope
@@ -109,7 +110,7 @@ fun AppFloatingPlayer(
 
     fun onPlayPause() {
         scope.launch {
-            if (playerUiState.isPlaying) {
+            if (playerUiState.isPlaying || playerUiState.isBuffering) {
                 audioPlayer.pause()
             } else {
                 audioPlayer.play()
@@ -252,10 +253,14 @@ internal fun FloatingPlayerContent(
                         enabled = playerUiState.queue.isNotEmpty(),
                         style = MillenniumIconButtonStyle.Secondary
                     ) {
-                        AppIcon(
-                            if (playerUiState.isPlaying) Iconsax.IconsaxPause else Iconsax.IconsaxPlay,
-                            contentDescription = stringResource(if (playerUiState.isPlaying) Res.string.player_pause_content_description else Res.string.player_play_content_description)
-                        )
+                        if (playerUiState.isBuffering) {
+                            MillenniumSpokeSpinner(size = 18.dp)
+                        } else {
+                            AppIcon(
+                                if (playerUiState.isPlaying) Iconsax.IconsaxPause else Iconsax.IconsaxPlay,
+                                contentDescription = stringResource(if (playerUiState.isPlaying) Res.string.player_pause_content_description else Res.string.player_play_content_description)
+                            )
+                        }
                     }
                 }
             }

@@ -122,6 +122,7 @@ import org.spotube.spotube.openUrlInBrowser
 import org.spotube.spotube.resources.iconsax.IconsaxSoundTwotone
 import org.spotube.spotube.getPlatform
 import org.spotube.spotube.modules.shell.LocalAppShellBottomInset
+import org.spotube.spotube.modules.shell.LocalAppSnackbarHostState
 import org.spotube.spotube.modules.support.LocalSupportPrompt
 import org.spotube.spotube.resources.iconsax.Iconsax
 import org.spotube.spotube.resources.iconsax.IconsaxHeart2
@@ -144,7 +145,16 @@ fun HomeScreen(viewModel: HomeScreenViewModel) {
     val availableAppUpdate by appUpdateService.availableUpdate.collectAsStateWithLifecycle()
     var showUpdateDialog by remember { mutableStateOf(false) }
     val openSupport = LocalSupportPrompt.current
+    val snackbarHostState = LocalAppSnackbarHostState.current
     val scope = rememberCoroutineScope()
+    val openDownloadPage: () -> Unit = {
+        runCatching { openUrlInBrowser(AppBuildInfo.DOWNLOAD_PAGE_URL) }
+            .onFailure {
+                scope.launch {
+                    snackbarHostState?.showSnackbar("Couldn't open browser. Visit ${AppBuildInfo.DOWNLOAD_PAGE_URL}")
+                }
+            }
+    }
     val isDark = !isLightAppearance()
     // AppSidebar (which holds the Jam/Devices tabs) only appears at Expanded+; show the
     // top-bar actions whenever the sidebar is absent so Medium-width screens don't lose them (#3273).
@@ -255,9 +265,7 @@ fun HomeScreen(viewModel: HomeScreenViewModel) {
         AppUpdateBanner(
             update = availableAppUpdate,
             onOpenDetails = { showUpdateDialog = true },
-            onUpdate = {
-                runCatching { openUrlInBrowser(AppBuildInfo.DOWNLOAD_PAGE_URL) }
-            },
+            onUpdate = openDownloadPage,
             onDismiss = {
                 showUpdateDialog = false
                 appUpdateService.dismissUpdate()
@@ -274,7 +282,7 @@ fun HomeScreen(viewModel: HomeScreenViewModel) {
                     },
                     onUpdate = {
                         showUpdateDialog = false
-                        runCatching { openUrlInBrowser(AppBuildInfo.DOWNLOAD_PAGE_URL) }
+                        openDownloadPage()
                     }
                 )
             }

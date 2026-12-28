@@ -33,8 +33,13 @@ import org.spotube.millennium.theme.MillenniumTheme
 import org.spotube.millennium.theme.millenniumSurface
 import org.spotube.spotube.core.ui.theming.AppIcon
 import org.spotube.spotube.core.ui.theming.AppTheme
+import org.jetbrains.compose.resources.stringResource
+import org.spotube.millennium.composables.MillenniumButton
+import org.spotube.millennium.composables.MillenniumButtonStyle
 import org.spotube.spotube.resources.iconsax.Iconsax
 import org.spotube.spotube.resources.iconsax.IconsaxInformation
+import spotube.composeapp.generated.resources.Res
+import spotube.composeapp.generated.resources.common_retry
 
 /**
  * Inline notice shown at the top of a Library tab when the metadata plugin (or its login) is
@@ -69,5 +74,49 @@ fun LibraryOnlineHint(
             style = AppTheme.typography.bodySmall,
             color = AppTheme.colors.onSurfaceVariant
         )
+    }
+}
+
+/**
+ * Compact inline notice shown when online library data fails to load (e.g. offline/timeout) while
+ * keeping local playlists, bookmarks, albums, and artists visible below.
+ */
+@Composable
+fun LibraryOfflineNotice(
+    message: String,
+    onRetry: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Row(
+        modifier
+            .fillMaxWidth()
+            .millenniumSurface(
+                background = appPanelBrush(),
+                shape = RoundedCornerShape(10.dp),
+                borderColor = MillenniumTheme.colors.border,
+                borderWidth = 1.dp
+            )
+            .padding(horizontal = 12.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        AppIcon(
+            Iconsax.IconsaxInformation,
+            contentDescription = null,
+            modifier = Modifier.size(16.dp),
+            tint = AppTheme.colors.onSurfaceVariant
+        )
+        Text(
+            message,
+            modifier = Modifier.weight(1f),
+            style = AppTheme.typography.bodySmall,
+            color = AppTheme.colors.onSurfaceVariant
+        )
+        MillenniumButton(
+            onClick = onRetry,
+            style = MillenniumButtonStyle.Quiet
+        ) {
+            Text(stringResource(Res.string.common_retry))
+        }
     }
 }

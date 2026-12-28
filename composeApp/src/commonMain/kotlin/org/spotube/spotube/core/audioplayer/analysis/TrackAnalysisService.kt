@@ -210,7 +210,7 @@ class TrackAnalysisService(
 
     companion object {
         /** Start prefetching the next track once the current one has played this long (skips don't waste bandwidth). */
-        val PREFETCH_AFTER_START: Duration = 5.seconds
+        val PREFETCH_AFTER_START: Duration = 20.seconds
 
         /** Also prefetch when within this distance of the end, for very short tracks. */
         val PREFETCH_LEAD: Duration = 90.seconds

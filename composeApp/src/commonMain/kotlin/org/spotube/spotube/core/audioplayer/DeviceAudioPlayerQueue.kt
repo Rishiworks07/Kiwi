@@ -28,11 +28,15 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.IO
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
@@ -42,6 +46,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import org.koin.core.component.KoinComponent
 import org.koin.core.component.get
 import kotlin.concurrent.Volatile
@@ -65,6 +70,13 @@ class DeviceAudioPlayerQueue(
     private val entryByMediaUrl = MutableStateFlow<Map<String, QueueEntry>>(emptyMap())
     private val currentCollectionEntryState = MutableStateFlow<QueueCollectionEntry?>(null)
     private val collectionHistoryState = MutableStateFlow<List<QueueCollectionEntry>>(emptyList())
+
+    private val queueMutex = Mutex()
+    private val _playbackErrors = MutableSharedFlow<String>(extraBufferCapacity = 4)
+    override val playbackErrorFlow: Flow<String> = _playbackErrors.asSharedFlow()
+
+    @Volatile
+    private var userInteractedWithQueue = false
 
     private var isRestoringPersistedState = true
 
@@ -169,11 +181,17 @@ class DeviceAudioPlayerQueue(
         val normalizedStartPosition =
             if (mediaItems.isEmpty()) 0 else startPosition.coerceIn(0, mediaItems.lastIndex)
         logger.d { "Normalized start position: $startPosition -> $normalizedStartPosition" }
-        resetErrorRecoveryState()
-        entryByMediaUrl.value = entriesByUrl(resolved)
-        updateCollectionContext(collectionEntry)
-        audioPlayer.load(mediaItems, autoPlay, normalizedStartPosition)
-        persistQueueStateIfReady()
+        userInteractedWithQueue = true
+        // Keep metadata and player state atomic even if the caller's UI scope is cancelled mid-tap.
+        withContext(NonCancellable) {
+            queueMutex.withLock {
+                resetErrorRecoveryState()
+                updateCollectionContext(collectionEntry)
+                audioPlayer.load(mediaItems, autoPlay, normalizedStartPosition)
+                entryByMediaUrl.value = entriesByUrl(resolved)
+                persistQueueStateIfReady()
+            }
+        }
         logger.i { "Queue loaded successfully" }
     }
 
@@ -183,9 +201,12 @@ class DeviceAudioPlayerQueue(
             return
         }
         logger.d { "Adding entry to queue: ${mediaItem.title}" }
-        entryByMediaUrl.update { it + (mediaItem.url to entry) }
-        audioPlayer.addMediaItem(mediaItem)
-        persistQueueStateIfReady()
+        userInteractedWithQueue = true
+        queueMutex.withLock {
+            entryByMediaUrl.update { it + (mediaItem.url to entry) }
+            audioPlayer.addMediaItem(mediaItem)
+            persistQueueStateIfReady()
+        }
         logger.d { "Entry added successfully" }
     }
 
@@ -202,15 +223,15 @@ class DeviceAudioPlayerQueue(
             return
         }
         val mediaItems = resolved.map { it.first }
-        entryByMediaUrl.update { it + entriesByUrl(resolved) }
-
-        updateCollectionContext(collectionEntry)
-
-        mediaItems.forEach { mediaItem ->
-            audioPlayer.addMediaItem(mediaItem)
+        userInteractedWithQueue = true
+        queueMutex.withLock {
+            entryByMediaUrl.update { it + entriesByUrl(resolved) }
+            updateCollectionContext(collectionEntry)
+            mediaItems.forEach { mediaItem ->
+                audioPlayer.addMediaItem(mediaItem)
+            }
+            persistQueueStateIfReady()
         }
-
-        persistQueueStateIfReady()
         logger.d { "All entries added successfully" }
     }
 
@@ -226,14 +247,15 @@ class DeviceAudioPlayerQueue(
             logger.w { "addAllAfterCurrent: all entries had blank urls, skipping" }
             return
         }
-        entryByMediaUrl.update { it + entriesByUrl(resolved) }
-
-        // Insert in reverse so [A, B, C] stays in order right after the current track.
-        resolved.asReversed().forEach { (mediaItem, _) ->
-            audioPlayer.insertMediaItemAtNextIndex(mediaItem)
+        userInteractedWithQueue = true
+        queueMutex.withLock {
+            entryByMediaUrl.update { it + entriesByUrl(resolved) }
+            // Insert in reverse so [A, B, C] stays in order right after the current track.
+            resolved.asReversed().forEach { (mediaItem, _) ->
+                audioPlayer.insertMediaItemAtNextIndex(mediaItem)
+            }
+            persistQueueStateIfReady()
         }
-
-        persistQueueStateIfReady()
         logger.d { "All entries added after current successfully" }
     }
 
@@ -299,17 +321,30 @@ class DeviceAudioPlayerQueue(
             return
         }
         logger.i { "Reloading current track at queue index $index" }
-        jumpTo(index, autoPlay = true)
+        // Force a fresh stream prepare (ExoPlayer's jumpTo on the current index only seeks to 0:00).
+        resetErrorRecoveryState()
+        val playlist = audioPlayer.playlistFlow.value
+        if (playlist.isNotEmpty() && index in playlist.indices) {
+            queueMutex.withLock {
+                audioPlayer.load(playlist, autoPlay = true, startPosition = index)
+            }
+            persistQueueStateIfReady()
+        } else {
+            jumpTo(index, autoPlay = true)
+        }
     }
 
     override suspend fun clear() {
         logger.i { "Clearing queue and collection history" }
-        resetErrorRecoveryState()
-        entryByMediaUrl.value = emptyMap()
-        currentCollectionEntryState.value = null
-        collectionHistoryState.value = emptyList()
-        audioPlayer.load(emptyList(), autoPlay = false, startPosition = 0)
-        repository.clearState()
+        userInteractedWithQueue = true
+        queueMutex.withLock {
+            resetErrorRecoveryState()
+            entryByMediaUrl.value = emptyMap()
+            currentCollectionEntryState.value = null
+            collectionHistoryState.value = emptyList()
+            audioPlayer.load(emptyList(), autoPlay = false, startPosition = 0)
+            repository.clearState()
+        }
         logger.i { "Queue cleared successfully" }
     }
 
@@ -427,8 +462,15 @@ class DeviceAudioPlayerQueue(
         }
 
         lastRetriedUrl = null
+        // Never silently swap a single-track manual search play for random endless radio.
+        if (playlist.size <= 1) {
+            logger.w(error) { "Playback failed on single-track queue '${current.title}'" }
+            _playbackErrors.tryEmit("Couldn’t play “${current.title}”. Check your connection or try another source.")
+            return
+        }
         if (consecutiveErrorSkips >= MAX_CONSECUTIVE_ERROR_SKIPS) {
             logger.w(error) { "Stopping playback after $consecutiveErrorSkips consecutive failed tracks" }
+            _playbackErrors.tryEmit("Playback stopped because several tracks couldn’t load.")
             return
         }
         consecutiveErrorSkips++
@@ -439,6 +481,7 @@ class DeviceAudioPlayerQueue(
             resumeAtIndex(nextIndex, autoPlay = true)
         } else {
             logger.w(error) { "Playback failed on '${current.title}' and no next track is available" }
+            _playbackErrors.tryEmit("Couldn’t play “${current.title}”.")
         }
     }
 
@@ -551,10 +594,17 @@ class DeviceAudioPlayerQueue(
             return
         }
         val mediaItems = restored.map { it.first }
-        entryByMediaUrl.value = entriesByUrl(restored)
         val normalizedStartPosition = state.currentIndex.coerceIn(0, mediaItems.lastIndex)
-        logger.d { "Loading restored playlist with normalized start position: ${state.currentIndex} -> $normalizedStartPosition" }
-        audioPlayer.load(mediaItems, autoPlay = false, startPosition = normalizedStartPosition)
+        queueMutex.withLock {
+            // If the user already tapped a track while startup restore was reading disk, keep their choice.
+            if (userInteractedWithQueue || audioPlayer.playlistFlow.value.isNotEmpty()) {
+                logger.i { "Skipping persisted queue restore because user already started playback" }
+                return@withLock
+            }
+            entryByMediaUrl.value = entriesByUrl(restored)
+            logger.d { "Loading restored playlist with normalized start position: ${state.currentIndex} -> $normalizedStartPosition" }
+            audioPlayer.load(mediaItems, autoPlay = false, startPosition = normalizedStartPosition)
+        }
         logger.i { "Persisted state restored successfully" }
     }
 

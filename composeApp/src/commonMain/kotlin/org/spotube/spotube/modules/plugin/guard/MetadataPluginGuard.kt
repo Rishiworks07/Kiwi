@@ -52,6 +52,7 @@ import org.spotube.spotube.resources.iconsax.Iconsax
 import org.spotube.spotube.resources.iconsax.IconsaxAdd
 import org.spotube.spotube.resources.iconsax.IconsaxBoxAdd
 import org.spotube.spotube.resources.iconsax.IconsaxCheckCircle
+import org.spotube.spotube.resources.iconsax.IconsaxHeadphone
 import org.spotube.spotube.resources.iconsax.IconsaxMusicLibrary
 import org.jetbrains.compose.resources.StringResource
 import org.jetbrains.compose.resources.stringResource
@@ -125,7 +126,8 @@ fun MetadataPluginGuard(
             backButton = backButton,
             showTopBar = showTopBar,
             onOpenPlugins = viewModel::openPlugins,
-            onOpenLocalTracks = viewModel::openLocalTracks)
+            onOpenLocalTracks = viewModel::openLocalTracks,
+            onOpenPodcasts = viewModel::openPodcasts)
     }
 }
 
@@ -135,7 +137,8 @@ private fun NoMetadataPluginScreen(
     backButton: Boolean,
     showTopBar: Boolean,
     onOpenPlugins: () -> Unit,
-    onOpenLocalTracks: () -> Unit
+    onOpenLocalTracks: () -> Unit,
+    onOpenPodcasts: () -> Unit
 ) {
     Column(
         modifier = Modifier
@@ -148,7 +151,7 @@ private fun NoMetadataPluginScreen(
                 .fillMaxSize()
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = 16.dp)
-                .padding(bottom = LocalAppShellBottomInset.current),
+                .padding(bottom = LocalAppShellBottomInset.current + 24.dp),
             contentAlignment = Alignment.Center) {
             Column(
                 modifier = Modifier
@@ -212,6 +215,20 @@ private fun NoMetadataPluginScreen(
                             contentDescription = null,
                             modifier = Modifier.size(18.dp))
                         Text(stringResource(Res.string.no_metadata_plugin_action_local))
+                    }
+                }
+
+                MillenniumButton(
+                    onClick = onOpenPodcasts,
+                    style = MillenniumButtonStyle.Quiet) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        AppIcon(
+                            Iconsax.IconsaxHeadphone,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp))
+                        Text("Browse Podcasts")
                     }
                 }
 

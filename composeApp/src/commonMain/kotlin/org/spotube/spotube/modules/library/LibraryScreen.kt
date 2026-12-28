@@ -37,6 +37,12 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.runtime.Composable
@@ -224,41 +230,74 @@ fun LibraryScreen(libraryState: LibraryState = koinInject()) {
 @Composable
 private fun LibraryTabs(state: LibraryToolbarUiState, onTabSelected: (LibraryTab) -> Unit) {
     val pillShape = RoundedCornerShape(50)
-    LazyRow(
+    val listState = rememberLazyListState()
+    val trackColor = org.spotube.spotube.core.ui.theming.AppTheme.colors.surfaceVariant
+    Box(
         modifier = Modifier
             .padding(horizontal = 12.dp, vertical = 6.dp)
             .clip(pillShape)
-            .background(org.spotube.spotube.core.ui.theming.AppTheme.colors.surfaceVariant)
-            .border(1.dp, org.spotube.spotube.core.ui.theming.AppTheme.colors.outline, pillShape),
-        contentPadding = PaddingValues(4.dp),
-        horizontalArrangement = Arrangement.spacedBy(4.dp)
+            .background(trackColor)
+            .border(1.dp, org.spotube.spotube.core.ui.theming.AppTheme.colors.outline, pillShape)
     ) {
-        items(LibraryTab.entries) { tab ->
-            val selected = state.currentTab == tab
-            Box(
-                modifier = Modifier
-                    .then(
-                        if (selected) Modifier.shadow(2.dp, pillShape)
-                        else Modifier
+        LazyRow(
+            state = listState,
+            modifier = Modifier.drawWithContent {
+                drawContent()
+                val fadeWidth = 28.dp.toPx()
+                if (listState.canScrollBackward) {
+                    drawRect(
+                        brush = Brush.horizontalGradient(
+                            colors = listOf(trackColor, Color.Transparent),
+                            startX = 0f,
+                            endX = fadeWidth
+                        ),
+                        topLeft = Offset.Zero,
+                        size = Size(fadeWidth, size.height)
                     )
-                    .clip(pillShape)
-                    .background(
-                        if (selected) org.spotube.spotube.core.ui.theming.AppTheme.colors.surface
-                        else org.spotube.spotube.core.ui.theming.AppTheme.colors.surface.copy(alpha = 0f)
+                }
+                if (listState.canScrollForward) {
+                    val startX = (size.width - fadeWidth).coerceAtLeast(0f)
+                    drawRect(
+                        brush = Brush.horizontalGradient(
+                            colors = listOf(Color.Transparent, trackColor),
+                            startX = startX,
+                            endX = size.width
+                        ),
+                        topLeft = Offset(startX, 0f),
+                        size = Size(size.width - startX, size.height)
                     )
-                    .clickable { onTabSelected(tab) }
-                    .padding(horizontal = 16.dp, vertical = 8.dp),
-                contentAlignment = Alignment.Center
-            ) {
-                Text(
-                    text = stringResource(tab.titleResource),
-                    style = org.spotube.spotube.core.ui.theming.AppTheme.typography.labelLarge.copy(
-                        fontSize = 13.sp,
-                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium
-                    ),
-                    color = if (selected) org.spotube.spotube.core.ui.theming.AppTheme.colors.onSurface
-                    else org.spotube.spotube.core.ui.theming.AppTheme.colors.onSurfaceVariant
-                )
+                }
+            },
+            contentPadding = PaddingValues(4.dp),
+            horizontalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            items(LibraryTab.entries) { tab ->
+                val selected = state.currentTab == tab
+                Box(
+                    modifier = Modifier
+                        .then(
+                            if (selected) Modifier.shadow(2.dp, pillShape)
+                            else Modifier
+                        )
+                        .clip(pillShape)
+                        .background(
+                            if (selected) org.spotube.spotube.core.ui.theming.AppTheme.colors.surface
+                            else org.spotube.spotube.core.ui.theming.AppTheme.colors.surface.copy(alpha = 0f)
+                        )
+                        .clickable { onTabSelected(tab) }
+                        .padding(horizontal = 16.dp, vertical = 8.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = stringResource(tab.titleResource),
+                        style = org.spotube.spotube.core.ui.theming.AppTheme.typography.labelLarge.copy(
+                            fontSize = 13.sp,
+                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium
+                        ),
+                        color = if (selected) org.spotube.spotube.core.ui.theming.AppTheme.colors.onSurface
+                        else org.spotube.spotube.core.ui.theming.AppTheme.colors.onSurfaceVariant
+                    )
+                }
             }
         }
     }

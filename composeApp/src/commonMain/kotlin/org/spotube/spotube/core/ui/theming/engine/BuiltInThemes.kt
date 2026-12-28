@@ -106,19 +106,19 @@ internal const val MODERN_JSON = """
     "bg":        { "type": "color", "value": { "light": "#ffffff", "dark": "#09090b" } },
     "fg":        { "type": "color", "value": { "light": "#09090b", "dark": "#fafafa" } },
     "muted":     { "type": "color", "value": { "light": "#f4f4f5", "dark": "#27272a" } },
-    "mutedFg":   { "type": "color", "value": { "light": "#71717a", "dark": "#a1a1aa" } },
+    "mutedFg":   { "type": "color", "value": { "light": "#52525b", "dark": "#a1a1aa" } },
     "border":    { "type": "color", "value": { "light": "#e4e4e7", "dark": "#27272a" } },
     "primary":   { "type": "color", "value": ["match", "{params.accent}", {
       "zinc":   { "light": "#18181b", "dark": "#fafafa" },
       "blue":   { "light": "#2563eb", "dark": "#3b82f6" },
-      "green":  { "light": "#16a34a", "dark": "#22c55e" },
-      "orange": { "light": "#ea580c", "dark": "#f97316" },
-      "rose":   { "light": "#e11d48", "dark": "#f43f5e" },
-      "violet": { "light": "#7c3aed", "dark": "#8b5cf6" }
+      "green":  { "light": "#15803d", "dark": "#22c55e" },
+      "orange": { "light": "#c2410c", "dark": "#f97316" },
+      "rose":   { "light": "#be123c", "dark": "#f43f5e" },
+      "violet": { "light": "#6d28d9", "dark": "#8b5cf6" }
     }] },
     "primaryFg": { "type": "color", "value": ["match", "{params.accent}", {
       "zinc": { "light": "#fafafa", "dark": "#18181b" },
-      "default": "#ffffff"
+      "default": { "light": "#ffffff", "dark": "#09090b" }
     }] },
     "primaryHover": { "type": "color", "value": ["alpha", "{vars.primary}", 0.9] },
     "destructive":   { "type": "color", "value": { "light": "#ef4444", "dark": "#7f1d1d" } },
@@ -632,15 +632,15 @@ internal const val KIWI_JSON = """
     "bg":      { "type": "color", "value": { "light": "#ffffff", "dark": "#0a0e0b" } },
     "fg":      { "type": "color", "value": { "light": "#101612", "dark": "#f4f8f5" } },
     "muted":   { "type": "color", "value": { "light": "#f4f7f5", "dark": "#141b16" } },
-    "mutedFg": { "type": "color", "value": { "light": "#69776d", "dark": "#8c9d90" } },
+    "mutedFg": { "type": "color", "value": { "light": "#526056", "dark": "#8c9d90" } },
     "border":  { "type": "color", "value": { "light": "#e6ece8", "dark": "#212b24" } },
     "primary": { "type": "color", "value": ["match", "{params.accent}", {
-      "kiwi":   { "light": "#1e8e3e", "dark": "#68e34d" },
+      "kiwi":   { "light": "#167432", "dark": "#68e34d" },
       "indigo": { "light": "#4245a8", "dark": "#7d83f7" },
       "violet": { "light": "#6d28d9", "dark": "#a78bfa" },
       "blue":   { "light": "#2563eb", "dark": "#60a5fa" },
-      "teal":   { "light": "#0d9488", "dark": "#2dd4bf" },
-      "rose":   { "light": "#e11d48", "dark": "#fb7185" }
+      "teal":   { "light": "#0f766e", "dark": "#2dd4bf" },
+      "rose":   { "light": "#be123c", "dark": "#fb7185" }
     }] },
     "primaryFg":        { "type": "color", "value": { "light": "#ffffff", "dark": "#0a0e0b" } },
     "primaryHover":     { "type": "color", "value": ["alpha", "{vars.primary}", 0.88] },

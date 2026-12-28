@@ -59,6 +59,7 @@ import okio.buffer
 import okio.use
 import org.koin.core.component.KoinComponent
 import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.Duration.Companion.seconds
 import kotlin.time.TimeSource
 
 internal class StreamProxy(
@@ -132,7 +133,7 @@ internal class StreamProxy(
             if (!isFirstRequest && startsAtZero) {
                 logger.d { "Track $trackId is being cached, waiting for cache" }
                 var waited = 0
-                while (waited < 30) {
+                while (waited < 10) {
                     delay(200.milliseconds)
                     waited++
                     val entry = cacheManager.findCachedEntry(trackId)
@@ -251,6 +252,7 @@ internal class StreamProxy(
 
         if (response.status.value >= 400) {
             logger.w { "Manifest request failed for track $trackId with status ${response.status.value}" }
+            streamingUrlRepository.invalidateCachedStreamUrl(trackId, manifestUrl)
             call.respond(HttpStatusCode.BadGateway, "Failed to fetch manifest")
             return
         }
@@ -310,6 +312,9 @@ internal class StreamProxy(
 
         if (response.status.value >= 400) {
             logger.w { "Segment request failed for track $trackId with status ${response.status.value}" }
+            if (response.status.value in setOf(403, 404, 410)) {
+                streamingUrlRepository.invalidateCachedStreamUrl(trackId)
+            }
             call.respond(HttpStatusCode.BadGateway, "Failed to fetch segment")
             return
         }
@@ -369,6 +374,10 @@ internal class StreamProxy(
                     streamingUrlRepository.invalidateCachedStreamUrl(trackId, currentUrl)
 
                     if (!attemptedRefresh) {
+                        if (response.status.value == 429) {
+                            val retryAfterSec = response.headers[HttpHeaders.RetryAfter]?.toLongOrNull() ?: 1L
+                            delay(retryAfterSec.coerceIn(1L, 5L).seconds)
+                        }
                         val refreshedUrl =
                             streamingUrlRepository.resolveStreamInfo(trackId, forceRefresh = true)?.url
                         if (!refreshedUrl.isNullOrBlank() && refreshedUrl != currentUrl) {

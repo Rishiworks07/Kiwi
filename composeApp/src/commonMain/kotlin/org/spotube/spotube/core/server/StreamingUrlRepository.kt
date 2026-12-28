@@ -27,9 +27,12 @@ import org.spotube.spotube.core.audioplayer.AudioPlayerQueue
 import org.spotube.spotube.core.audioplayer.QueueEntry
 import org.spotube.spotube.core.di.injectLogger
 import org.spotube.spotube.modules.plugin.AudioPluginSource
+import org.spotube.spotube.core.zipline.PluginService
 import org.spotube.spotube.modules.settings.UserSettingsSource
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeoutOrNull
@@ -85,6 +88,8 @@ class StreamingUrlRepository(
     private val streamUrlCache = mutableMapOf<String, CachedStreamUrl>()
     private val alternativesCacheMutex = Mutex()
     private val alternativesCache = mutableMapOf<String, CachedAlternatives>()
+    private val inFlightMutex = Mutex()
+    private val inFlightResolutions = mutableMapOf<String, Deferred<StreamInfo?>>()
 
     suspend fun resolveStreamInfo(
         trackId: String,
@@ -155,9 +160,73 @@ class StreamingUrlRepository(
                 }
                 return cached
             }
+            val flightKey = "$trackId|${audioPlugin.pluginId}|${preferredFormat.codec}/${preferredFormat.container}|$preferredQuality"
+            val existing: Deferred<StreamInfo?>?
+            val mine: CompletableDeferred<StreamInfo?>?
+            inFlightMutex.withLock {
+                val running = inFlightResolutions[flightKey]
+                if (running != null) {
+                    existing = running
+                    mine = null
+                } else {
+                    val created = CompletableDeferred<StreamInfo?>()
+                    inFlightResolutions[flightKey] = created
+                    existing = null
+                    mine = created
+                }
+            }
+            if (existing != null) {
+                return existing.await()
+            }
+            return try {
+                val info = resolveStreamInfoUncached(
+                    track, audioPlugin, preferredFormat, preferredQuality, useUrlCache, forceRefresh = false, request = request
+                )
+                mine!!.complete(info)
+                info
+            } catch (e: Throwable) {
+                mine!!.completeExceptionally(e)
+                throw e
+            } finally {
+                inFlightMutex.withLock { inFlightResolutions.remove(flightKey) }
+            }
+        }
+        return resolveStreamInfoUncached(
+            track, audioPlugin, preferredFormat, preferredQuality, useUrlCache, forceRefresh, request
+        )
+    }
+
+    private suspend fun resolveStreamInfoUncached(
+        track: MetadataTrack,
+        audioPlugin: PluginService,
+        preferredFormat: AudioFormat,
+        preferredQuality: AudioQuality,
+        useUrlCache: Boolean,
+        forceRefresh: Boolean,
+        request: StreamRequest?,
+    ): StreamInfo? {
+        val trackId = track.id
+
+        fun select(stream: AudioSource.Streamed, origin: String): AudioStream? {
+            val candidates = if (request?.progressiveOnly == true) {
+                stream.streams.filter { it.protocol == StreamProtocol.PROGRESSIVE }.also { kept ->
+                    if (kept.size != stream.streams.size) logger.i {
+                        "[Resolve $trackId] dropped ${stream.streams.size - kept.size} manifest (DASH/HLS) candidates; " +
+                            "caller needs a directly downloadable file"
+                    }
+                }
+            } else {
+                stream.streams
+            }
+            return selectPreferredAudioStream(candidates, preferredFormat, preferredQuality)
+                .also { logSelection(trackId, origin, candidates, preferredFormat, preferredQuality, it) }
         }
 
-        val source = matchedTracksRepository.getTrackSource(track, audioPlugin.pluginId)
+        val source = if (forceRefresh) {
+            null
+        } else {
+            matchedTracksRepository.getTrackSource(track, audioPlugin.pluginId)
+        }
 
         if (source != null) {
             logger.d { "Attempting stream resolution for track $trackId using cached source" }
@@ -408,6 +477,8 @@ internal fun selectPreferredAudioStream(
     preferredQuality: AudioQuality): AudioStream? = streams.minWithOrNull(
     compareBy<AudioStream> { stream ->
         formatMismatchCount(stream, preferredFormat)
+    }.thenBy { stream ->
+        if (stream.protocol == StreamProtocol.PROGRESSIVE) 0 else 1
     }.thenBy { stream ->
         if (stream.matchesQualityType(preferredQuality)) 0 else 1
     }.thenBy { stream ->

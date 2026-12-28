@@ -28,7 +28,9 @@ import org.spotube.spotube.modules.library.LibraryState
 import org.spotube.spotube.modules.library.LibraryTab
 import org.spotube.spotube.modules.library.local.LocalMediaArtist
 import org.spotube.spotube.modules.library.local.LocalMediaCollectionsRepository
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import org.spotube.spotube.core.ui.misc.AppErrorMapper
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
@@ -70,6 +72,7 @@ sealed interface LibraryArtistsState {
         val nextPagination: PaginationStrategy?
         val sourceFilter: LibrarySourceFilter
         val onlineAvailable: Boolean
+        val onlineError: String?
         val items: List<LibraryArtistEntry>
 
         data class Loaded(
@@ -79,7 +82,8 @@ sealed interface LibraryArtistsState {
             override val localItems: List<LocalMediaArtist> = emptyList(),
             override val nextPagination: PaginationStrategy? = null,
             override val sourceFilter: LibrarySourceFilter = LibrarySourceFilter.All,
-            override val onlineAvailable: Boolean = false
+            override val onlineAvailable: Boolean = false,
+            override val onlineError: String? = null
         ) : Data {
             override val items: List<LibraryArtistEntry> =
                 mergedArtistEntries(onlineItems, savedOnDeviceItems, localItems, sourceFilter, query)
@@ -91,7 +95,8 @@ sealed interface LibraryArtistsState {
                 localItems = localItems,
                 nextPagination = nextPagination,
                 sourceFilter = sourceFilter,
-                onlineAvailable = onlineAvailable
+                onlineAvailable = onlineAvailable,
+                onlineError = onlineError
             )
         }
 
@@ -102,7 +107,8 @@ sealed interface LibraryArtistsState {
             override val localItems: List<LocalMediaArtist> = emptyList(),
             override val nextPagination: PaginationStrategy? = null,
             override val sourceFilter: LibrarySourceFilter = LibrarySourceFilter.All,
-            override val onlineAvailable: Boolean = false
+            override val onlineAvailable: Boolean = false,
+            override val onlineError: String? = null
         ) : Data {
             override val items: List<LibraryArtistEntry> =
                 mergedArtistEntries(onlineItems, savedOnDeviceItems, localItems, sourceFilter, query)
@@ -194,29 +200,39 @@ class LibraryArtistsViewModel(
         }
     }
 
-    private suspend fun loadInitialData() = runCatching {
+    private suspend fun loadInitialData() {
         _state.value = LibraryArtistsState.Loading
-        val result = repository.savedArtists()
-        _state.value = LibraryArtistsState.Data.Loaded(
-            onlineItems = result?.items?.map {
-                MetadataArtist.Basic(
-                    id = it.id,
-                    name = it.name,
-                    thumbnails = it.thumbnails,
-                    externalUri = it.externalUri
-                )
-            } ?: emptyList(),
-            nextPagination = result?.nextPagination
-        )
-    }.onFailure { e ->
-        logger.e(e) { "Failed to load artists" }
-        _state.value = LibraryArtistsState.Error(e.message ?: getString(Res.string.common_unknown_error))
+        try {
+            val result = repository.savedArtists()
+            _state.value = LibraryArtistsState.Data.Loaded(
+                onlineItems = result?.items?.map {
+                    MetadataArtist.Basic(
+                        id = it.id,
+                        name = it.name,
+                        thumbnails = it.thumbnails,
+                        externalUri = it.externalUri
+                    )
+                } ?: emptyList(),
+                nextPagination = result?.nextPagination,
+                onlineError = null
+            )
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Throwable) {
+            logger.e(e) { "Failed to load artists" }
+            _state.value = LibraryArtistsState.Data.Loaded(
+                onlineItems = emptyList(),
+                nextPagination = null,
+                onlineError = AppErrorMapper.friendlySummary(e.message)
+            )
+        }
     }
 
-    suspend fun loadMoreData() = runCatching {
+    suspend fun loadMoreData() {
         val currentState = _state.value
-        if (currentState is LibraryArtistsState.Data.Loaded && currentState.nextPagination != null) {
-            _state.value = currentState.toLoadingMore()
+        if (currentState !is LibraryArtistsState.Data.Loaded || currentState.nextPagination == null) return
+        _state.value = currentState.toLoadingMore()
+        try {
             val result = repository.savedArtists(currentState.nextPagination)
             val newItems = result?.items?.map {
                 MetadataArtist.Basic(
@@ -233,12 +249,17 @@ class LibraryArtistsViewModel(
                 localItems = currentState.localItems,
                 nextPagination = result?.nextPagination,
                 sourceFilter = currentState.sourceFilter,
-                onlineAvailable = currentState.onlineAvailable
+                onlineAvailable = currentState.onlineAvailable,
+                onlineError = null
+            )
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Throwable) {
+            logger.e(e) { "Failed to load more artists" }
+            _state.value = currentState.copy(
+                onlineError = AppErrorMapper.friendlySummary(e.message)
             )
         }
-    }.onFailure { e ->
-        logger.e(e) { "Failed to load more artists" }
-        _state.value = LibraryArtistsState.Error(e.message ?: getString(Res.string.common_unknown_error))
     }
 
     fun onQueryChange(query: String) {
