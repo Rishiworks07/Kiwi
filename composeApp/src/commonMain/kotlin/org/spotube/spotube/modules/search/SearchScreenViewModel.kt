@@ -188,9 +188,22 @@ class SearchScreenViewModel(
             playlists = SearchPagedState(),
             users = SearchPagedState())
         if (_state.value.query.isNotBlank()) {
-            viewModelScope.launch {
+            queryJob?.cancel()
+            queryJob = viewModelScope.launch {
                 refreshCurrentSelection(reset = true)
             }
+        }
+    }
+
+    fun retryCurrentSearch() {
+        if (_state.value.supportedSearchTypes.isEmpty()) {
+            loadSupportedSearchTypes()
+            return
+        }
+        if (_state.value.query.isBlank()) return
+        queryJob?.cancel()
+        queryJob = viewModelScope.launch {
+            refreshCurrentSelection(reset = true)
         }
     }
 

@@ -20,7 +20,7 @@ package org.spotube.spotube.modules.update
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.runtime.Composable
 import com.composeunstyled.Text
-import com.mikepenz.markdown.m3.Markdown
+import org.spotube.spotube.core.ui.component.AppMarkdown
 import org.jetbrains.compose.resources.stringResource
 import org.spotube.millennium.composables.MillenniumAlertDialog
 import org.spotube.millennium.composables.MillenniumButton
@@ -49,7 +49,7 @@ fun AppUpdateDialog(
         content = {
             if (update.releaseNotesMarkdown.isNotBlank()) {
                 SelectionContainer {
-                    Markdown(content = update.releaseNotesMarkdown)
+                    AppMarkdown(content = update.releaseNotesMarkdown)
                 }
             } else {
                 Text(stringResource(Res.string.app_update_dialog_no_notes))

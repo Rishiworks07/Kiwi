@@ -37,7 +37,26 @@ class RealNewPipeAudioAPI : AudioAPI, KoinComponent {
         private val youtubeIDRegex = Regex("^[a-zA-Z0-9_-]{11}$")
         private val isrcRegex = Regex("^[A-Z]{2}[A-Z0-9]{3}\\d{7}$")
         private const val minConfidence = 0.3f
+        private const val minFallbackConfidence = 0.2f
         private const val confidentMatch = 0.6f
+        private const val UNREQUESTED_VARIANT_PENALTY = 0.35f
+        private val VARIANT_KEYWORDS = listOf(
+            "cover",
+            "remix",
+            "live",
+            "acoustic",
+            "instrumental",
+            "karaoke",
+            "slowed",
+            "reverb",
+            "8d",
+            "nightcore",
+            "reaction",
+            "parody",
+            "mashup",
+            "tutorial",
+            "sped up",
+        )
     }
 
     private val isrcProvider = ISRCProviders()
@@ -47,26 +66,38 @@ class RealNewPipeAudioAPI : AudioAPI, KoinComponent {
             .replace(Regex("[^\\p{L}\\p{N}]+"), " ")
             .trim()
 
+    private fun containsWholePhrase(haystack: String, needle: String): Boolean {
+        if (haystack.isEmpty() || needle.isEmpty()) return false
+        return " $haystack ".contains(" $needle ")
+    }
+
+    private fun variantKeywordsIn(normalizedText: String): Set<String> =
+        VARIANT_KEYWORDS.filterTo(hashSetOf()) { containsWholePhrase(normalizedText, it) }
+
     /** Drops "(feat. X)", "[Remastered]" style suffixes so the core title can be matched. */
     private fun coreTitle(title: String): String =
         normalize(title.replace(Regex("[(\\[].*?[)\\]]"), " "))
 
-    private fun transformVideo(track: MetadataTrack, video: VideoSearchResult): AudioSource.Basic {
+    internal fun transformVideo(track: MetadataTrack, video: VideoSearchResult): AudioSource.Basic {
         var confidence = 0f
 
         val videoTitle = normalize(video.title)
+        val rawTrackTitle = normalize(track.title)
         val isTopicChannel = video.uploader.trim().endsWith("- Topic", ignoreCase = true)
         val uploader = normalize(video.uploader.replace(Regex("(?i)\\s*-\\s*topic$"), ""))
         val artistNames = track.artists.map { normalize(it.name) }.filter { it.isNotEmpty() }
         val title = coreTitle(track.title)
 
-        val videoTokens = videoTitle.split(' ').toSet()
-        val isTitleMatch = title.isNotEmpty() &&
-            (title in videoTitle || title.split(' ').all { it in videoTokens })
-        val isArtistInTitle = artistNames.any { it in videoTitle }
+        val videoTokens = videoTitle.split(' ').filter { it.isNotEmpty() }.toSet()
+        val titleTokens = title.split(' ').filter { it.isNotEmpty() }
+        val isTitleMatch = titleTokens.isNotEmpty() &&
+            (containsWholePhrase(videoTitle, title) || titleTokens.all { it in videoTokens })
+        val isArtistInTitle = artistNames.any { containsWholePhrase(videoTitle, it) }
         val isAlbumInTitle = track.album?.title?.let { normalize(it) }
-            ?.takeIf { it.isNotEmpty() }?.let { it in videoTitle } ?: false
-        val isUploaderMatch = uploader.isNotEmpty() && artistNames.any { it in uploader || uploader in it }
+            ?.takeIf { it.isNotEmpty() }?.let { containsWholePhrase(videoTitle, it) } ?: false
+        val isUploaderMatch = uploader.isNotEmpty() && artistNames.any {
+            containsWholePhrase(uploader, it) || containsWholePhrase(it, uploader)
+        }
         // Unknown duration (0) must neither reward nor punish
         val durationDiff = if (video.durationMs > 0) kotlin.math.abs(video.durationMs - track.durationMs) else Long.MAX_VALUE
 
@@ -78,7 +109,16 @@ class RealNewPipeAudioAPI : AudioAPI, KoinComponent {
         if (isAlbumInTitle) confidence += 0.1f
         // Auto-generated "Artist - Topic" uploads are the studio audio, preferred over videos
         if (isTopicChannel && isUploaderMatch) confidence += 0.1f
-        confidence = confidence.coerceAtMost(1f)
+
+        val requestedVariants = variantKeywordsIn(rawTrackTitle)
+        val videoVariants = variantKeywordsIn(videoTitle)
+        val unrequestedVariants = videoVariants - requestedVariants
+        if (unrequestedVariants.isNotEmpty()) {
+            confidence -= UNREQUESTED_VARIANT_PENALTY
+        } else if (requestedVariants.isNotEmpty() && requestedVariants.any { it in videoVariants }) {
+            confidence += 0.15f
+        }
+        confidence = confidence.coerceIn(0f, 1f)
 
         logger.i {
             "[Match] video id=${video.id} title='${video.title}' uploader='${video.uploader}' " +
@@ -228,15 +268,19 @@ class RealNewPipeAudioAPI : AudioAPI, KoinComponent {
 
         if (matched.isNotEmpty()) return matched.take(5)
 
-        // Nothing scored well. Playing YouTube's best text-search guess beats failing playback,
-        // and ISRC results are skipped because an ISRC text search tends to return unrelated songs.
-        val fallback = textSearchResults.values.toList()
+        // Nothing cleared minConfidence; reject zero/near-zero noise instead of playing random songs.
+        val fallback = textSearchResults.values.asSequence()
+            .filter { it.confidence >= minFallbackConfidence }
             .sortedByDescending { it.confidence } // stable: ties keep YouTube's relevance order
             .take(5)
-            .ifEmpty { ranked.take(5) }
-        logger.w {
-            "[Search] no confident match for '${track.title}'; falling back to best guesses: " +
-                fallback.joinToString { "${it.id} conf=${it.confidence} '${it.title}'" }
+            .toList()
+        if (fallback.isNotEmpty()) {
+            logger.w {
+                "[Search] no confident match for '${track.title}'; falling back to best guesses: " +
+                    fallback.joinToString { "${it.id} conf=${it.confidence} '${it.title}'" }
+            }
+        } else {
+            logger.w { "[Search] no viable match (>= $minFallbackConfidence) found for '${track.title}'" }
         }
         return fallback
     }

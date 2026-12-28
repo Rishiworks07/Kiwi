@@ -251,10 +251,11 @@ class CrossfadeService(
             val next = when (support.handOver(tail, handOverAt, plan.end, plan.fadeIn, plan.fadeOutFrom, plan.fadeInFrom)) {
                 null -> handOverTo(support, tail, current, planned)
                 true -> jumpToNext(current, planned)
-                false -> {
-                    log.w { "Hand-over to the tail failed, playing ${current.title} out without a crossfade" }
-                    return false
-                }
+                false -> null
+            }
+            if (next == null) {
+                log.w { "Hand-over to the tail failed or track changed, playing without a crossfade" }
+                return false
             }
             handedOver = true
             // The outgoing track fades out over what is left of its music, so it reaches silence
@@ -286,10 +287,12 @@ class CrossfadeService(
         support: CrossfadeSupport,
         tail: CrossfadeTailPlayer,
         current: MediaItem,
-        planned: Pair<Int, MediaItem>): MediaItem {
+        planned: Pair<Int, MediaItem>): MediaItem? {
+        if (audioPlayer.currentMediaItemFlow.value?.url != current.url) return null
         tail.resume()
         val steps = (CROSSFADE_HAND_OVER / FAST_POLL).toInt().coerceAtLeast(1)
         for (step in 1..steps) {
+            if (audioPlayer.currentMediaItemFlow.value?.url != current.url) return null
             val progress = step.toFloat() / steps
             tail.setGain(crossfadeInGain(progress))
             support.setMainFadeGain(crossfadeOutGain(progress))
@@ -309,12 +312,15 @@ class CrossfadeService(
     }
 
     /**
-     * Moves the main player on once it is silent and the tail carries the outgoing track. The next
-     * track is read once more (the hand-over takes a moment); if nothing follows any more, the
-     * planned one still plays, since the main player can't stay silent.
+     * Moves the main player on once it is silent and the tail carries the outgoing track. If the
+     * current track changed while handing over, abort instead of jumping the newly loaded queue.
      */
-    private suspend fun jumpToNext(current: MediaItem, planned: Pair<Int, MediaItem>): MediaItem {
-        val (index, next) = resolveNext(current) ?: planned
+    private suspend fun jumpToNext(current: MediaItem, planned: Pair<Int, MediaItem>): MediaItem? {
+        if (audioPlayer.currentMediaItemFlow.value?.url != current.url) return null
+        val playlist = audioPlayer.playlistFlow.value
+        val (index, next) = resolveNext(current)
+            ?: planned.takeIf { playlist.getOrNull(it.first)?.url == it.second.url }
+            ?: return null
         log.d { "Crossfading into ${next.title}" }
         audioPlayer.jumpTo(index)
         return next

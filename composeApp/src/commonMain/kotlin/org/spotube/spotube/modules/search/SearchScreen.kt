@@ -404,6 +404,7 @@ fun SearchScreen(viewModel: SearchScreenViewModel = koinViewModel()) {
                                 users = state.users,
                                 supportedSearchTypes = state.supportedSearchTypes,
                                 onSeeAll = viewModel::onTabSelected,
+                                onRetry = viewModel::retryCurrentSearch,
                                 onTrackClick = ::playSingleTrack,
                                 onTrackOptionsAction = ::handleTrackOptionsAction,
                                 onTrackOptionsState = ::getTrackOptionsStateReactive,
@@ -435,6 +436,7 @@ fun SearchScreen(viewModel: SearchScreenViewModel = koinViewModel()) {
                             SearchTracksTab(
                                 query = state.query,
                                 tracks = state.tracks,
+                                onRetry = viewModel::retryCurrentSearch,
                                 onLoadNextPage = viewModel::loadNextTracks,
                                 onTrackClick = ::playSingleTrack,
                                 onTrackOptionsAction = ::handleTrackOptionsAction,
@@ -467,6 +469,7 @@ fun SearchScreen(viewModel: SearchScreenViewModel = koinViewModel()) {
                             SearchPlaylistsTab(
                                 query = state.query,
                                 playlists = state.playlists,
+                                onRetry = viewModel::retryCurrentSearch,
                                 onLoadNextPage = viewModel::loadNextPlaylists,
                                 modifier = Modifier
                                     .fillMaxSize()
@@ -477,6 +480,7 @@ fun SearchScreen(viewModel: SearchScreenViewModel = koinViewModel()) {
                             SearchAlbumsTab(
                                 query = state.query,
                                 albums = state.albums,
+                                onRetry = viewModel::retryCurrentSearch,
                                 onLoadNextPage = viewModel::loadNextAlbums,
                                 modifier = Modifier
                                     .fillMaxSize()
@@ -487,6 +491,7 @@ fun SearchScreen(viewModel: SearchScreenViewModel = koinViewModel()) {
                             SearchArtistsTab(
                                 query = state.query,
                                 artists = state.artists,
+                                onRetry = viewModel::retryCurrentSearch,
                                 onLoadNextPage = viewModel::loadNextArtists,
                                 modifier = Modifier
                                     .fillMaxSize()
@@ -497,6 +502,7 @@ fun SearchScreen(viewModel: SearchScreenViewModel = koinViewModel()) {
                             SearchUsersTab(
                                 query = state.query,
                                 users = state.users,
+                                onRetry = viewModel::retryCurrentSearch,
                                 onLoadNextPage = viewModel::loadNextUsers,
                                 modifier = Modifier
                                     .fillMaxSize()
@@ -630,6 +636,7 @@ private fun SearchAllTab(
     users: SearchPagedState<MetadataUser>,
     supportedSearchTypes: List<MetadataSupportedSearchType>,
     onSeeAll: (MetadataSupportedSearchType) -> Unit,
+    onRetry: () -> Unit,
     onTrackClick: (MetadataTrack) -> Unit,
     onTrackOptionsAction: (MetadataTrack, TrackOptionsAction) -> Unit,
     onTrackOptionsState: (MetadataTrack) -> TrackOptionsState,
@@ -667,7 +674,7 @@ private fun SearchAllTab(
     if (!hasAnyContent && !isLoadingAll && hasAnyError != null) {
         ErrorDisplay(
             errorMessage = hasAnyError,
-            onRetry = { },
+            onRetry = onRetry,
             modifier = modifier
         )
         return
@@ -775,6 +782,7 @@ private fun SearchAllTab(
 private fun SearchTracksTab(
     query: String,
     tracks: SearchPagedState<MetadataTrack>,
+    onRetry: () -> Unit,
     onLoadNextPage: () -> Unit,
     onTrackClick: (MetadataTrack) -> Unit,
     onTrackOptionsAction: (MetadataTrack, TrackOptionsAction) -> Unit,
@@ -798,6 +806,15 @@ private fun SearchTracksTab(
 
     if (tracks.isLoading && tracks.items.isEmpty()) {
         SearchLoadingIndicator(message = stringResource(Res.string.search_loading_tracks), modifier = modifier)
+        return
+    }
+
+    if (tracks.error != null && tracks.items.isEmpty()) {
+        ErrorDisplay(
+            errorMessage = tracks.error,
+            onRetry = onRetry,
+            modifier = modifier
+        )
         return
     }
 
@@ -830,6 +847,7 @@ private fun SearchTracksTab(
 private fun SearchAlbumsTab(
     query: String,
     albums: SearchPagedState<MetadataAlbum.Basic>,
+    onRetry: () -> Unit,
     onLoadNextPage: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -839,6 +857,7 @@ private fun SearchAlbumsTab(
         isLoading = albums.isLoading,
         error = albums.error,
         hasNextPage = albums.hasNextPage,
+        onRetry = onRetry,
         onLoadNextPage = onLoadNextPage,
         emptyMessage = stringResource(Res.string.search_no_albums),
         loadingMessage = stringResource(Res.string.search_loading_albums),
@@ -852,6 +871,7 @@ private fun SearchAlbumsTab(
 private fun SearchArtistsTab(
     query: String,
     artists: SearchPagedState<MetadataArtist.Basic>,
+    onRetry: () -> Unit,
     onLoadNextPage: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -861,6 +881,7 @@ private fun SearchArtistsTab(
         isLoading = artists.isLoading,
         error = artists.error,
         hasNextPage = artists.hasNextPage,
+        onRetry = onRetry,
         onLoadNextPage = onLoadNextPage,
         emptyMessage = stringResource(Res.string.search_no_artists),
         loadingMessage = stringResource(Res.string.search_loading_artists),
@@ -874,6 +895,7 @@ private fun SearchArtistsTab(
 private fun SearchPlaylistsTab(
     query: String,
     playlists: SearchPagedState<MetadataPlaylist>,
+    onRetry: () -> Unit,
     onLoadNextPage: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -883,6 +905,7 @@ private fun SearchPlaylistsTab(
         isLoading = playlists.isLoading,
         error = playlists.error,
         hasNextPage = playlists.hasNextPage,
+        onRetry = onRetry,
         onLoadNextPage = onLoadNextPage,
         emptyMessage = stringResource(Res.string.search_no_playlists),
         loadingMessage = stringResource(Res.string.search_loading_playlists),
@@ -896,6 +919,7 @@ private fun SearchPlaylistsTab(
 private fun SearchUsersTab(
     query: String,
     users: SearchPagedState<MetadataUser>,
+    onRetry: () -> Unit,
     onLoadNextPage: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -905,6 +929,7 @@ private fun SearchUsersTab(
         isLoading = users.isLoading,
         error = users.error,
         hasNextPage = users.hasNextPage,
+        onRetry = onRetry,
         onLoadNextPage = onLoadNextPage,
         emptyMessage = stringResource(Res.string.search_no_users),
         loadingMessage = stringResource(Res.string.search_loading_users),
@@ -922,6 +947,7 @@ private fun <T> SearchGridTab(
     isLoading: Boolean,
     error: String?,
     hasNextPage: Boolean,
+    onRetry: () -> Unit,
     onLoadNextPage: () -> Unit,
     emptyMessage: String,
     loadingMessage: String,
@@ -961,7 +987,7 @@ private fun <T> SearchGridTab(
         error != null && items.isEmpty() -> {
             ErrorDisplay(
                 errorMessage = error,
-                onRetry = onLoadNextPage,
+                onRetry = onRetry,
                 modifier = modifier
             )
         }

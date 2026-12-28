@@ -752,9 +752,13 @@ actual class AudioPlayer actual constructor(context: Any) : AudioPlayerInterface
             fadeInFrom: Duration): Boolean? {
             val exoTail = tail as? ExoTailPlayer ?: return null
             val mainIndex = withContext(Dispatchers.Main) { exoPlayer.currentMediaItemIndex }
+            val mainMediaId = withContext(Dispatchers.Main) { exoPlayer.currentMediaItem?.mediaId }
             val baseSpeed = withContext(Dispatchers.Main) { exoPlayer.playbackParameters.speed }
             suspend fun mainStillOn(): Boolean = withContext(Dispatchers.Main) {
-                !disposed && exoPlayer.currentMediaItemIndex == mainIndex && exoPlayer.isPlaying
+                !disposed &&
+                    exoPlayer.currentMediaItemIndex == mainIndex &&
+                    exoPlayer.currentMediaItem?.mediaId == mainMediaId &&
+                    exoPlayer.isPlaying
             }
             suspend fun mainPositionMs(): Long = withContext(Dispatchers.Main) { exoPlayer.currentPosition }
 
@@ -770,10 +774,13 @@ actual class AudioPlayer actual constructor(context: Any) : AudioPlayerInterface
             }
 
             // 1. Park the tail a little ahead of the main player and start it as the main player gets there.
-            val parkMs = mainPositionMs() + TAIL_PARK_AHEAD_MS
+            val startMs = mainPositionMs()
+            val parkMs = startMs + TAIL_PARK_AHEAD_MS
             if (!exoTail.parkAt(parkMs)) return false
-            while (mainPositionMs() < parkMs - tailStartLatencyMs) {
-                if (!mainStillOn()) return false
+            while (true) {
+                val position = mainPositionMs()
+                if (position >= parkMs - tailStartLatencyMs) break
+                if (!mainStillOn() || position < startMs - SEEK_BACK_TOLERANCE_MS) return false
                 delay(FAST_SYNC_POLL)
             }
             tail.resume()
