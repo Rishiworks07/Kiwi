@@ -17,13 +17,16 @@
 
 package org.spotube.spotube.core.audioplayer
 
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.emptyFlow
 
 interface AudioPlayerQueue {
 	val queueFlow: StateFlow<List<QueueEntry>>
 	val currentQueueEntryFlow: StateFlow<QueueEntry?>
 	val currentCollectionEntryFlow: StateFlow<QueueCollectionEntry?>
 	val collectionHistoryFlow: StateFlow<List<QueueCollectionEntry>>
+	val playbackErrorFlow: Flow<String> get() = emptyFlow()
 
 	suspend fun load(
 		entries: List<QueueEntry>,

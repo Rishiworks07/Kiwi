@@ -816,8 +816,8 @@
     <string name="player_nothing_playing">Nothing playing</string>
     <string name="player_add_to_queue_content_description">Add to queue</string>
 
-    <string name="update_action_ignore">Ignore</string>
-    <string name="update_action_update">Update</string>
+    <string name="update_action_ignore">Skip version</string>
+    <string name="update_action_update">Download update</string>
     <string name="app_update_dialog_title">KIWI %1$s is available</string>
     <string name="app_update_dialog_no_notes">See what’s new in this release on the KIWI downloads page.</string>
     <string name="theme_update_dialog_title">%1$s %2$s is available</string>

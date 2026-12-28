@@ -39,6 +39,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.DpSize
@@ -65,6 +66,7 @@ import org.spotube.spotube.resources.iconsax.IconsaxCloseSquare
 import org.spotube.spotube.resources.iconsax.IconsaxHeadphone
 import org.spotube.spotube.resources.iconsax.IconsaxSearchBroken
 import spotube.composeapp.generated.resources.Res
+import spotube.composeapp.generated.resources.common_retry
 import spotube.composeapp.generated.resources.podcasts_empty_subtitle
 import spotube.composeapp.generated.resources.podcasts_empty_title
 import spotube.composeapp.generated.resources.podcasts_no_results
@@ -84,6 +86,7 @@ fun PodcastsScreen(
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val bottomInset = LocalAppShellBottomInset.current
     val subscribedUrls = state.subscribedUrls
+    val keyboardController = LocalSoftwareKeyboardController.current
 
     Column(
         modifier = Modifier.fillMaxSize().padding(top = 8.dp),
@@ -111,7 +114,10 @@ fun PodcastsScreen(
                 )
             }
             MillenniumButton(
-                onClick = viewModel::submit,
+                onClick = {
+                    keyboardController?.hide()
+                    viewModel.submit()
+                },
                 loading = state.isSearching,
                 minSize = DpSize(0.dp, 40.dp),
                 padding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
@@ -192,11 +198,26 @@ fun PodcastsScreen(
                             modifier = Modifier.fillMaxWidth(),
                             contentPadding = PaddingValues(16.dp),
                         ) {
-                            Text(
-                                stringResource(Res.string.podcasts_search_error),
-                                style = AppTheme.typography.bodyMedium,
-                                color = AppTheme.colors.onSurfaceVariant,
-                            )
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            ) {
+                                Text(
+                                    stringResource(Res.string.podcasts_search_error),
+                                    modifier = Modifier.weight(1f),
+                                    style = AppTheme.typography.bodyMedium,
+                                    color = AppTheme.colors.onSurfaceVariant,
+                                )
+                                MillenniumButton(
+                                    onClick = viewModel::submit,
+                                    style = MillenniumButtonStyle.Secondary,
+                                    minSize = DpSize(0.dp, 36.dp),
+                                    padding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                                ) {
+                                    Text(stringResource(Res.string.common_retry))
+                                }
+                            }
                         }
                     }
                 } else if (state.results.isNotEmpty()) {
@@ -278,11 +299,14 @@ private fun PodcastResultRow(
     onToggleSubscribe: () -> Unit,
 ) {
     MillenniumCard(
-        modifier = Modifier.fillMaxWidth().clickable(onClick = onClick),
-        contentPadding = PaddingValues(12.dp),
+        modifier = Modifier.fillMaxWidth(),
+        contentPadding = PaddingValues(0.dp),
     ) {
         Row(
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier
+                .fillMaxWidth()
+                .clickable(onClick = onClick)
+                .padding(12.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {

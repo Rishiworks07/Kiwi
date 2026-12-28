@@ -117,4 +117,31 @@ class PodcastFeedParserTest {
         assertFalse(isSafeHttpUrl("javascript:alert(1)"))
         assertFalse(isSafeHttpUrl("https://bad host/feed.xml"))
     }
+
+    @Test
+    fun handlesMixedCdataAndNumericEntities() {
+        val xml = """
+            <?xml version="1.0" encoding="UTF-8"?>
+            <rss version="2.0" xmlns:itunes="http://www.itunes.com/dtds/podcast-1.0.dtd">
+              <channel>
+                <title>Tech <![CDATA[&]]> Design &#8212; Weekly</title>
+                <item>
+                  <guid>ep-mixed</guid>
+                  <title>Intro <![CDATA[A & B]]> &#x26; Out</title>
+                  <description>Before <![CDATA[<p>inside &amp; raw</p>]]> after &amp; done</description>
+                  <enclosure url="https://media.example.com/ep.mp3?a=1&#38;b=2" type="audio/mpeg" />
+                </item>
+              </channel>
+            </rss>
+        """.trimIndent()
+
+        val feed = PodcastFeedParser.parse("https://feeds.example.com/mixed.xml", xml)
+
+        assertEquals("Tech & Design — Weekly", feed.show.title)
+        assertEquals(1, feed.episodes.size)
+        val ep = feed.episodes.single()
+        assertEquals("Intro A & B & Out", ep.title)
+        assertEquals("Before inside & raw after & done", ep.description)
+        assertEquals("https://media.example.com/ep.mp3?a=1&b=2", ep.audioUrl)
+    }
 }

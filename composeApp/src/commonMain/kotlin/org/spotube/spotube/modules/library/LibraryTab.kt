@@ -32,9 +32,9 @@ enum class LibraryTab(val icon: ImageVector) {
     Playlists(Iconsax.IconsaxMusicDashboard),
     Albums(Iconsax.IconsaxCd),
     Artists(Iconsax.User),
+    Podcasts(Iconsax.IconsaxHeadphone),
     LocalTracks(Iconsax.IconsaxMusicLibrary),
-    Downloads(Iconsax.IconsaxDirectboxReceive),
-    Podcasts(Iconsax.IconsaxHeadphone);
+    Downloads(Iconsax.IconsaxDirectboxReceive);
 
     val titleResource: StringResource
         get() = when (this) {

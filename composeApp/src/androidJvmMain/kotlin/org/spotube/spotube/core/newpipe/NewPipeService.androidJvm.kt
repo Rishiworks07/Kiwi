@@ -51,14 +51,15 @@ actual class NewPipeService {
 
             results.items.mapNotNull { item ->
                 if (item is StreamInfoItem) {
+                    val videoId = runCatching { Url(item.url).parameters["v"] }.getOrNull()
+                        ?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
                     VideoSearchResult(
-                        id = Url(item.url).parameters["v"]
-                            ?: throw IllegalArgumentException("Invalid YouTube URL: ${item.url}"),
+                        id = videoId,
                         title = item.name,
                         url = item.url,
                         uploader = item.uploaderName,
                         durationMs = secondsToMs(item.duration),
-                        thumbnailUrl = item.thumbnails.first().url)
+                        thumbnailUrl = item.thumbnails.firstOrNull()?.url.orEmpty())
                 } else {
                     null
                 }
@@ -87,7 +88,12 @@ actual class NewPipeService {
                     "raw videoStreams=${extractor.videoStreams.size} videoOnlyStreams=${extractor.videoOnlyStreams.size}"
             }
 
-            val audioStreams = extractor.audioStreams
+            val originalOrUntyped = extractor.audioStreams.filter { stream ->
+                val type = stream.audioTrackType?.name
+                type == null || type.equals("ORIGINAL", ignoreCase = true)
+            }
+            val candidateAudioStreams = originalOrUntyped.ifEmpty { extractor.audioStreams }
+            val audioStreams = candidateAudioStreams
                 .mapNotNull { stream ->
                     val format = stream.format ?: return@mapNotNull null
                     // Non-URL content is an inline manifest, not something a player or downloader can fetch.

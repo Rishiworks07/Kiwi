@@ -45,7 +45,13 @@ fun LibraryAlbumsScreen(
         else -> {
             val data = current as? LibraryAlbumsState.Data
             Column(modifier.fillMaxSize()) {
-                if (data != null && !data.onlineAvailable) {
+                if (data?.onlineError != null) {
+                    org.spotube.spotube.modules.library.LibraryOfflineNotice(
+                        message = data.onlineError.orEmpty(),
+                        onRetry = viewModel::refresh,
+                        modifier = Modifier.padding(bottom = 8.dp)
+                    )
+                } else if (data != null && !data.onlineAvailable) {
                     LibraryOnlineHint(
                         stringResource(Res.string.library_online_hint_albums),
                         Modifier.padding(bottom = 8.dp)

@@ -19,6 +19,7 @@ package org.spotube.spotube.modules.shell
 
 
 import org.spotube.millennium.composables.MillenniumDropdownMenuItem
+import org.spotube.millennium.composables.MillenniumSpokeSpinner
 import org.spotube.spotube.resources.iconsax.IconsaxCd
 import org.spotube.spotube.resources.iconsax.IconsaxMoon
 import org.spotube.spotube.resources.iconsax.IconsaxVerticalSetting
@@ -190,7 +191,7 @@ fun AppLargePlayer(
 
     fun onPlayPause() {
         scope.launch {
-            if (playerUiState.isPlaying) {
+            if (playerUiState.isPlaying || playerUiState.isBuffering) {
                 audioPlayer.pause()
             } else {
                 audioPlayer.play()
@@ -368,11 +369,15 @@ fun AppLargePlayer(
                             onClick = ::onPlayPause,
                             style = MillenniumIconButtonStyle.Primary
                         ) {
-                            AppIcon(
-                                if (playerUiState.isPlaying) Iconsax.IconsaxPause else Iconsax.IconsaxPlay,
-                                contentDescription = stringResource(if (playerUiState.isPlaying) Res.string.player_pause_content_description else Res.string.player_play_or_pause_content_description),
-                                tint = LocalTextStyle.current.color
-                            )
+                            if (playerUiState.isBuffering) {
+                                MillenniumSpokeSpinner(size = 20.dp)
+                            } else {
+                                AppIcon(
+                                    if (playerUiState.isPlaying) Iconsax.IconsaxPause else Iconsax.IconsaxPlay,
+                                    contentDescription = stringResource(if (playerUiState.isPlaying) Res.string.player_pause_content_description else Res.string.player_play_or_pause_content_description),
+                                    tint = LocalTextStyle.current.color
+                                )
+                            }
                         }
                         MillenniumIconButton(
                             onClick = ::onSkipNext,

@@ -17,10 +17,19 @@
 
 package org.spotube.spotube.modules.update
 
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
 import com.composeunstyled.Text
 import org.spotube.spotube.core.ui.component.AppMarkdown
+import org.spotube.spotube.core.ui.theming.AppTheme
 import org.jetbrains.compose.resources.stringResource
 import org.spotube.millennium.composables.MillenniumAlertDialog
 import org.spotube.millennium.composables.MillenniumButton
@@ -32,9 +41,9 @@ import spotube.composeapp.generated.resources.update_action_ignore
 import spotube.composeapp.generated.resources.update_action_update
 
 /**
- * Prompts the user that a newer Spotube release is available on GitHub. [onUpdate]
- * should take the user to the downloads page; [onIgnore] persistently silences this
- * specific release tag so the check moves on to the next newer one.
+ * Prompts the user that a newer KIWI release is available. [onUpdate] opens the external
+ * downloads page in the browser; [onIgnore] persistently skips this specific release tag so
+ * the check moves on to the next newer one.
  */
 @Composable
 fun AppUpdateDialog(
@@ -45,14 +54,22 @@ fun AppUpdateDialog(
     MillenniumAlertDialog(
         visible = true,
         onDismissRequest = onDismiss,
+        modifier = Modifier.windowInsetsPadding(WindowInsets.safeDrawing),
         title = { Text(stringResource(Res.string.app_update_dialog_title, update.tag)) },
         content = {
-            if (update.releaseNotesMarkdown.isNotBlank()) {
-                SelectionContainer {
-                    AppMarkdown(content = update.releaseNotesMarkdown)
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    text = "What's New",
+                    style = AppTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                    color = AppTheme.colors.onSurface
+                )
+                if (update.releaseNotesMarkdown.isNotBlank()) {
+                    SelectionContainer {
+                        AppMarkdown(content = update.releaseNotesMarkdown)
+                    }
+                } else {
+                    Text(stringResource(Res.string.app_update_dialog_no_notes))
                 }
-            } else {
-                Text(stringResource(Res.string.app_update_dialog_no_notes))
             }
         }) {
         MillenniumButton(

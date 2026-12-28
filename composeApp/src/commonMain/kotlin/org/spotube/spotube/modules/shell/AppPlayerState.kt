@@ -56,6 +56,7 @@ internal data class PlayerUiState(
     val volume: Float = 0f
 ) {
     val isPlaying: Boolean get() = playerState == PlayerState.PLAYING
+    val isBuffering: Boolean get() = playerState == PlayerState.BUFFERING
 
     val coverModel: Any? get() = currentQueueEntry?.artworkModel
     val displayDuration: Duration

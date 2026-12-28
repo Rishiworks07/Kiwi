@@ -72,4 +72,10 @@ class MetadataPluginGuardViewModel(
         libraryState.onTabSelected(LibraryTab.LocalTracks)
         navigationCommands.navigateTo(Routes.Library)
     }
+
+    /** Podcasts work directly over RSS without any metadata plugin. */
+    fun openPodcasts() {
+        libraryState.onTabSelected(LibraryTab.Podcasts)
+        navigationCommands.navigateTo(Routes.Library)
+    }
 }

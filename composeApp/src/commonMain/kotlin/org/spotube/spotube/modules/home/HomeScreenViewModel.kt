@@ -26,7 +26,9 @@ import org.spotube.plugin_interfaces.plugin_apis.metadata.common.PaginationResul
 import org.spotube.plugin_interfaces.plugin_apis.metadata.common.PaginationStrategy
 import org.spotube.spotube.core.di.injectLogger
 import org.spotube.spotube.modules.plugin.PluginManager
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -82,6 +84,7 @@ class HomeScreenViewModel(
 
     private val state = MutableStateFlow<HomeScreenState>(HomeScreenState.Loading)
     val uiState = state.asStateFlow()
+    private var genreJob: Job? = null
 
     init {
         viewModelScope.launch {
@@ -113,6 +116,7 @@ class HomeScreenViewModel(
             browseSections = browseSections,
             paginationStrategies = paginationStrategies)
     }.onFailure { e ->
+        if (e is CancellationException) throw e
         logger.e(e) { "Failed to load home screen data" }
         state.value = HomeScreenState.Error(e.message ?: getString(Res.string.common_unknown_error))
     }
@@ -125,40 +129,70 @@ class HomeScreenViewModel(
                 is HomeScreenState.Data.LoadingMore -> currentState.copy(selectedGenreId = genreId)
             }
             if (currentState.browseSections[genreId] == null) {
-                viewModelScope.launch {
-                    val result = repository.list(genreId)
-                    val current = state.value
-                    if (current is HomeScreenState.Data) {
-                        state.value = HomeScreenState.Data.Loaded(
-                            featuredItems = current.featuredItems,
-                            genres = current.genres,
-                            selectedGenreId = genreId,
-                            browseSections = current.browseSections + (genreId to (result?.items ?: emptyList())),
-                            paginationStrategies = current.paginationStrategies + (genreId to result?.nextPagination))
+                genreJob?.cancel()
+                genreJob = viewModelScope.launch {
+                    try {
+                        val result = repository.list(genreId)
+                        val current = state.value
+                        if (current is HomeScreenState.Data && current.selectedGenreId == genreId) {
+                            state.value = HomeScreenState.Data.Loaded(
+                                featuredItems = current.featuredItems,
+                                genres = current.genres,
+                                selectedGenreId = genreId,
+                                browseSections = current.browseSections + (genreId to (result?.items ?: emptyList())),
+                                paginationStrategies = current.paginationStrategies + (genreId to result?.nextPagination)
+                            )
+                        }
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Throwable) {
+                        logger.e(e) { "Failed to load genre $genreId" }
+                        val current = state.value
+                        if (current is HomeScreenState.Data && current.selectedGenreId == genreId) {
+                            state.value = HomeScreenState.Data.Loaded(
+                                featuredItems = current.featuredItems,
+                                genres = current.genres,
+                                selectedGenreId = genreId,
+                                browseSections = current.browseSections + (genreId to emptyList()),
+                                paginationStrategies = current.paginationStrategies
+                            )
+                        }
                     }
                 }
             }
         }
     }
 
-    suspend fun loadMoreData() = runCatching {
+    suspend fun loadMoreData() {
         val currentState = state.value
-        if (currentState is HomeScreenState.Data.Loaded) {
-            val genreId = currentState.selectedGenreId ?: return@runCatching
-            val pagination = currentState.paginationStrategies[genreId] ?: return@runCatching
-            state.value = currentState.toLoadingMore()
+        if (currentState !is HomeScreenState.Data.Loaded) return
+        val genreId = currentState.selectedGenreId ?: return
+        val pagination = currentState.paginationStrategies[genreId] ?: return
+        state.value = currentState.toLoadingMore()
+        try {
             val result = repository.list(genreId, pagination)
-            val existingSections = currentState.browseSections[genreId] ?: emptyList()
+            val latest = state.value as? HomeScreenState.Data ?: currentState
+            val existingSections = latest.browseSections[genreId] ?: emptyList()
             state.value = HomeScreenState.Data.Loaded(
-                featuredItems = currentState.featuredItems,
-                genres = currentState.genres,
-                selectedGenreId = genreId,
-                browseSections = currentState.browseSections + (genreId to (existingSections + (result?.items ?: emptyList()))),
-                paginationStrategies = currentState.paginationStrategies + (genreId to result?.nextPagination))
+                featuredItems = latest.featuredItems,
+                genres = latest.genres,
+                selectedGenreId = latest.selectedGenreId,
+                browseSections = latest.browseSections + (genreId to (existingSections + (result?.items ?: emptyList()))),
+                paginationStrategies = latest.paginationStrategies + (genreId to result?.nextPagination)
+            )
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Throwable) {
+            logger.e(e) { "Failed to load more home screen data" }
+            val latest = state.value as? HomeScreenState.Data ?: currentState
+            state.value = HomeScreenState.Data.Loaded(
+                featuredItems = latest.featuredItems,
+                genres = latest.genres,
+                selectedGenreId = latest.selectedGenreId,
+                browseSections = latest.browseSections,
+                paginationStrategies = latest.paginationStrategies
+            )
         }
-    }.onFailure { e ->
-        logger.e(e) { "Failed to load more home screen data" }
-        state.value = HomeScreenState.Error(e.message ?: getString(Res.string.common_unknown_error))
     }
 
     fun refresh() {

@@ -19,6 +19,7 @@ package org.spotube.spotube.core.network
 
 import io.ktor.client.HttpClient
 import io.ktor.client.HttpClientConfig
+import io.ktor.client.plugins.HttpTimeout
 import io.ktor.client.plugins.contentnegotiation.ContentNegotiation
 import io.ktor.serialization.kotlinx.json.json
 import kotlinx.serialization.json.Json
@@ -36,7 +37,13 @@ import kotlinx.serialization.json.Json
  *   returned client and may close it without affecting anyone else.
  */
 class HttpClientFactory : AutoCloseable {
-    private val root = HttpClient()
+    private val root = HttpClient {
+        install(HttpTimeout) {
+            connectTimeoutMillis = 15_000
+            requestTimeoutMillis = 30_000
+            socketTimeoutMillis = 20_000
+        }
+    }
 
     /** Plain client with no plugins installed. */
     val default: HttpClient get() = root

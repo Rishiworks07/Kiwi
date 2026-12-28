@@ -34,6 +34,7 @@ import org.spotube.spotube.core.di.injectLogger
 import org.koin.core.component.KoinComponent
 import org.spotube.spotube.modules.library.LibraryRepository
 import org.spotube.spotube.modules.saved_tracks.SavedTracksRepository
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.coroutineScope
@@ -146,7 +147,7 @@ class SearchScreenViewModel(
     fun applyRecentSearch(query: String) {
         _state.value = _state.value.copy(query = query)
         queryJob?.cancel()
-        viewModelScope.launch {
+        queryJob = viewModelScope.launch {
             saveRecentSearch(query)
             refreshCurrentSelection(reset = true)
         }
@@ -279,6 +280,7 @@ class SearchScreenViewModel(
                     refreshCurrentSelection(reset = true)
                 }
             }.onFailure {
+                if (it is CancellationException) throw it
                 _state.value = _state.value.copy(
                     isLoadingSearchTypes = false,
                     supportedSearchTypes = emptyList(),
@@ -315,6 +317,7 @@ class SearchScreenViewModel(
         if (!reset) return@coroutineScope
 
         val query = _state.value.query.trim()
+        val expectedType = _state.value.selectedSearchType
         val supported = _state.value.supportedSearchTypes
 
         _state.value = _state.value.copy(
@@ -335,11 +338,21 @@ class SearchScreenViewModel(
                 val users = results.filterIsInstance<MetadataSearchResult.User>().map { it.data }
 
                 val trackSubset = tracks.take(TRACK_PAGE_SIZE)
-                savedTracksRepository.isSavedTracks(trackSubset.map { it.id })
+                try {
+                    savedTracksRepository.isSavedTracks(trackSubset.map { it.id })
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Throwable) {
+                    logger.w(e) { "Failed to check saved state for search results" }
+                }
+
+                if (_state.value.query.trim() != query || _state.value.selectedSearchType != expectedType) {
+                    return@onSuccess
+                }
 
                 _state.value = _state.value.copy(
                     tracks = SearchPagedState(
-                        items = tracks.take(TRACK_PAGE_SIZE),
+                        items = trackSubset,
                         nextPagination = null,
                         hasNextPage = false,
                         isLoading = false),
@@ -364,6 +377,10 @@ class SearchScreenViewModel(
                         hasNextPage = false,
                         isLoading = false))
             }.onFailure {
+                if (it is CancellationException) throw it
+                if (_state.value.query.trim() != query || _state.value.selectedSearchType != expectedType) {
+                    return@onFailure
+                }
                 val message = it.message ?: getString(Res.string.search_error_search)
                 _state.value = _state.value.copy(
                     tracks = SearchPagedState(isLoading = false, error = message),
@@ -383,6 +400,10 @@ class SearchScreenViewModel(
         if (MetadataSupportedSearchType.USER in supported) jobs += launch { loadUsers(reset = true) }
         jobs.joinAll()
 
+        if (_state.value.query.trim() != query || _state.value.selectedSearchType != expectedType) {
+            return@coroutineScope
+        }
+
         _state.value = _state.value.copy(
             playlists = _state.value.playlists.copy(items = _state.value.playlists.items.take(ALL_ROW_PAGE_SIZE)),
             albums = _state.value.albums.copy(items = _state.value.albums.items.take(ALL_ROW_PAGE_SIZE)),
@@ -393,6 +414,7 @@ class SearchScreenViewModel(
     private suspend fun loadTracks(reset: Boolean) {
         val currentState = _state.value.tracks
         val query = _state.value.query.trim()
+        val expectedType = _state.value.selectedSearchType
         val pagination = if (reset) null else currentState.nextPagination ?: return
 
         _state.value = _state.value.copy(
@@ -412,7 +434,17 @@ class SearchScreenViewModel(
                 _state.value.tracks.items + page.items.map { it.data }
             }
 
-            savedTracksRepository.isSavedTracks(mergedItems.map { it.id })
+            try {
+                savedTracksRepository.isSavedTracks(mergedItems.map { it.id })
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Throwable) {
+                logger.w(e) { "Failed to check saved state for track search results" }
+            }
+
+            if (_state.value.query.trim() != query || _state.value.selectedSearchType != expectedType) {
+                return@onSuccess
+            }
 
             _state.value = _state.value.copy(
                 tracks = SearchPagedState(
@@ -423,6 +455,10 @@ class SearchScreenViewModel(
                     error = null)
             )
         }.onFailure { throwable ->
+            if (throwable is CancellationException) throw throwable
+            if (_state.value.query.trim() != query || _state.value.selectedSearchType != expectedType) {
+                return@onFailure
+            }
             _state.value = _state.value.copy(
                 tracks = _state.value.tracks.copy(
                     isLoading = false,
@@ -435,6 +471,7 @@ class SearchScreenViewModel(
     private suspend fun loadAlbums(reset: Boolean) {
         val currentState = _state.value.albums
         val query = _state.value.query.trim()
+        val expectedType = _state.value.selectedSearchType
         val pagination = if (reset) null else currentState.nextPagination ?: return
 
         _state.value = _state.value.copy(
@@ -448,6 +485,9 @@ class SearchScreenViewModel(
         runCatching {
             repository.searchAlbums(query, pagination)
         }.onSuccess { page ->
+            if (_state.value.query.trim() != query || _state.value.selectedSearchType != expectedType) {
+                return@onSuccess
+            }
             val mergedItems = if (reset) {
                 page.items.map { it.data }
             } else {
@@ -463,6 +503,10 @@ class SearchScreenViewModel(
                     error = null)
             )
         }.onFailure { throwable ->
+            if (throwable is CancellationException) throw throwable
+            if (_state.value.query.trim() != query || _state.value.selectedSearchType != expectedType) {
+                return@onFailure
+            }
             _state.value = _state.value.copy(
                 albums = _state.value.albums.copy(
                     isLoading = false,
@@ -475,6 +519,7 @@ class SearchScreenViewModel(
     private suspend fun loadArtists(reset: Boolean) {
         val currentState = _state.value.artists
         val query = _state.value.query.trim()
+        val expectedType = _state.value.selectedSearchType
         val pagination = if (reset) null else currentState.nextPagination ?: return
 
         _state.value = _state.value.copy(
@@ -488,6 +533,9 @@ class SearchScreenViewModel(
         runCatching {
             repository.searchArtists(query, pagination)
         }.onSuccess { page ->
+            if (_state.value.query.trim() != query || _state.value.selectedSearchType != expectedType) {
+                return@onSuccess
+            }
             val mergedItems = if (reset) {
                 page.items.map { it.data }
             } else {
@@ -503,6 +551,10 @@ class SearchScreenViewModel(
                     error = null)
             )
         }.onFailure { throwable ->
+            if (throwable is CancellationException) throw throwable
+            if (_state.value.query.trim() != query || _state.value.selectedSearchType != expectedType) {
+                return@onFailure
+            }
             _state.value = _state.value.copy(
                 artists = _state.value.artists.copy(
                     isLoading = false,
@@ -515,6 +567,7 @@ class SearchScreenViewModel(
     private suspend fun loadPlaylists(reset: Boolean) {
         val currentState = _state.value.playlists
         val query = _state.value.query.trim()
+        val expectedType = _state.value.selectedSearchType
         val pagination = if (reset) null else currentState.nextPagination ?: return
 
         _state.value = _state.value.copy(
@@ -528,6 +581,9 @@ class SearchScreenViewModel(
         runCatching {
             repository.searchPlaylists(query, pagination)
         }.onSuccess { page ->
+            if (_state.value.query.trim() != query || _state.value.selectedSearchType != expectedType) {
+                return@onSuccess
+            }
             val mergedItems = if (reset) {
                 page.items.map { it.data }
             } else {
@@ -543,6 +599,10 @@ class SearchScreenViewModel(
                     error = null)
             )
         }.onFailure { throwable ->
+            if (throwable is CancellationException) throw throwable
+            if (_state.value.query.trim() != query || _state.value.selectedSearchType != expectedType) {
+                return@onFailure
+            }
             _state.value = _state.value.copy(
                 playlists = _state.value.playlists.copy(
                     isLoading = false,
@@ -555,6 +615,7 @@ class SearchScreenViewModel(
     private suspend fun loadUsers(reset: Boolean) {
         val currentState = _state.value.users
         val query = _state.value.query.trim()
+        val expectedType = _state.value.selectedSearchType
         val pagination = if (reset) null else currentState.nextPagination ?: return
 
         _state.value = _state.value.copy(
@@ -568,6 +629,9 @@ class SearchScreenViewModel(
         runCatching {
             repository.searchUsers(query, pagination)
         }.onSuccess { page ->
+            if (_state.value.query.trim() != query || _state.value.selectedSearchType != expectedType) {
+                return@onSuccess
+            }
             val mergedItems = if (reset) {
                 page.items.map { it.data }
             } else {
@@ -583,6 +647,10 @@ class SearchScreenViewModel(
                     error = null)
             )
         }.onFailure { throwable ->
+            if (throwable is CancellationException) throw throwable
+            if (_state.value.query.trim() != query || _state.value.selectedSearchType != expectedType) {
+                return@onFailure
+            }
             _state.value = _state.value.copy(
                 users = _state.value.users.copy(
                     isLoading = false,

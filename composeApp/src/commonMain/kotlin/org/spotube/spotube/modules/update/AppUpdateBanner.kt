@@ -89,7 +89,7 @@ fun AppUpdateBanner(
                 text = stringResource(Res.string.app_update_dialog_title, current.tag),
                 style = AppTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
                 color = AppTheme.colors.onSurface,
-                maxLines = 1,
+                maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f),
             )

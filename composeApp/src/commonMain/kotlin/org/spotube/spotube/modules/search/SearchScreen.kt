@@ -385,11 +385,24 @@ fun SearchScreen(viewModel: SearchScreenViewModel = koinViewModel()) {
                 }
 
                 selectedType == null -> {
-                    SearchMessage(
-                        message = stringResource(Res.string.search_no_search_types),
-                        modifier = Modifier
-                            .fillMaxSize()
-                    )
+                    val loadError = state.tracks.error
+                    if (state.supportedSearchTypes.isEmpty() && loadError != null) {
+                        Box(
+                            modifier = Modifier.fillMaxSize(),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            ErrorDisplay(
+                                errorMessage = loadError,
+                                onRetry = viewModel::retryCurrentSearch
+                            )
+                        }
+                    } else {
+                        SearchMessage(
+                            message = stringResource(Res.string.search_no_search_types),
+                            modifier = Modifier
+                                .fillMaxSize()
+                        )
+                    }
                 }
 
                 else -> searchTabStateHolder.SaveableStateProvider(selectedType) {

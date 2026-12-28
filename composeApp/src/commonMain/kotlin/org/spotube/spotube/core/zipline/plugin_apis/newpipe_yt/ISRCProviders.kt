@@ -38,6 +38,8 @@ import io.ktor.serialization.kotlinx.json.json
 import io.ktor.util.appendAll
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.IO
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 
@@ -57,6 +59,28 @@ class ISRCProviders : KoinComponent {
     private val httpClientFactory: HttpClientFactory by inject()
     private val client get() = httpClientFactory.json
 
+    private fun normalizeIsrcMatch(text: String): String =
+        text.lowercase().replace(Regex("[^\\p{L}\\p{N}]+"), " ").trim()
+
+    private fun isReasonableIsrcMatch(
+        candidateTitle: String?,
+        candidateArtist: String?,
+        track: MetadataTrack,
+    ): Boolean {
+        val normTrackTitle = normalizeIsrcMatch(track.title)
+        val normCandTitle = normalizeIsrcMatch(candidateTitle.orEmpty())
+        if (normTrackTitle.isEmpty() || normCandTitle.isEmpty()) return false
+        val titleOk = normCandTitle == normTrackTitle ||
+            normCandTitle.contains(normTrackTitle) ||
+            normTrackTitle.contains(normCandTitle)
+        if (!titleOk) return false
+        val trackArtist = normalizeIsrcMatch(track.artists.firstOrNull()?.name.orEmpty())
+        if (trackArtist.isEmpty()) return true
+        val normCandArtist = normalizeIsrcMatch(candidateArtist.orEmpty())
+        return normCandArtist.isNotEmpty() &&
+            (normCandArtist.contains(trackArtist) || trackArtist.contains(normCandArtist))
+    }
+
     private fun MetadataTrack.describe() =
         "id=$id title='$title' artists=${artists.map { it.name }} album='${album?.title}' " +
             "durationMs=$durationMs isrc=$isrcCode externalUri=$externalUri"
@@ -68,6 +92,7 @@ class ISRCProviders : KoinComponent {
         return lenientJson.decodeFromString<T>(text)
     }
 
+    private val ifpiTokenMutex = Mutex()
     private var ifpiSessionToken: String? = null
     private val ifpiDefaultHeaders = mapOf(
         "Content-Type" to "application/json",
@@ -86,22 +111,24 @@ class ISRCProviders : KoinComponent {
         "User-Agent" to UserAgents.random()
     )
 
-    private suspend fun ifpiSessionToken(): String? = withContext(Dispatchers.IO) {
-        if (ifpiSessionToken != null) return@withContext ifpiSessionToken
+    private suspend fun ifpiSessionToken(forceRefresh: Boolean = false): String? = withContext(Dispatchers.IO) {
+        ifpiTokenMutex.withLock {
+            if (!forceRefresh && ifpiSessionToken != null) return@withLock ifpiSessionToken
 
-        logger.i { "[ISRC:ifpi] requesting session token" }
-        val res = client.get("https://isrc-api.soundexchange.com/api/ext/login") {
-            headers.appendAll(ifpiDefaultHeaders)
+            logger.i { "[ISRC:ifpi] requesting session token" }
+            val res = client.get("https://isrc-api.soundexchange.com/api/ext/login") {
+                headers.appendAll(ifpiDefaultHeaders)
+            }
+
+            if (res.status.value != 200) {
+                logger.w { "[ISRC:ifpi] session login failed status=${res.status.value} body=${res.bodyAsText()}" }
+                return@withLock null
+            }
+
+            val body = res.decodeLogged<IFPISessionResponse>("ifpi-login")
+            ifpiSessionToken = body.token
+            body.token
         }
-
-        if (res.status.value != 200) {
-            logger.w { "[ISRC:ifpi] session login failed status=${res.status.value} body=${res.bodyAsText()}" }
-            return@withContext null
-        }
-
-        val body = res.decodeLogged<IFPISessionResponse>("ifpi-login")
-        ifpiSessionToken = body.token
-        body.token
     }
 
     suspend fun ifpi(track: MetadataTrack): String? = withContext(Dispatchers.IO) {
@@ -137,6 +164,22 @@ class ISRCProviders : KoinComponent {
             setBody(input)
         }
 
+        if (res.status.value == 401 || res.status.value == 403) {
+            val refreshed = ifpiSessionToken(forceRefresh = true) ?: return@withContext null
+            val retry = client.post("https://isrc-api.soundexchange.com/api/ext/recordings") {
+                contentType(ContentType.Application.Json)
+                headers {
+                    appendAll(ifpiDefaultHeaders)
+                    append("Authorization", "Token $refreshed")
+                }
+                setBody(input)
+            }
+            if (retry.status.value != 200) return@withContext null
+            val retryBody = retry.decodeLogged<IFPIRecordingResponse>("ifpi")
+            return@withContext retryBody.recordings.firstOrNull {
+                isReasonableIsrcMatch(it.recordingTitle, it.recordingArtistName, track)
+            }?.isrc
+        }
         if (res.status.value != 200) {
             logger.w { "[ISRC:ifpi] search failed status=${res.status.value} body=${res.bodyAsText()}" }
             return@withContext null
@@ -147,15 +190,11 @@ class ISRCProviders : KoinComponent {
             logger.i { "[ISRC:ifpi] no recordings returned" }
             return@withContext null
         }
-        body.recordings.forEachIndexed { i, r ->
-            logger.i {
-                "[ISRC:ifpi] candidate #$i isrc=${r.isrc} title='${r.recordingTitle}' " +
-                    "artist='${r.recordingArtistName}' duration=${r.duration} year=${r.recordingYear} " +
-                    "version=${r.recordingVersion} valid=${r.isValidIsrc}"
-            }
+        val validated = body.recordings.firstOrNull {
+            isReasonableIsrcMatch(it.recordingTitle, it.recordingArtistName, track)
         }
-        logger.i { "[ISRC:ifpi] picking FIRST candidate isrc=${body.recordings.first().isrc} (no artist/title validation)" }
-        body.recordings.first().isrc
+        logger.i { "[ISRC:ifpi] validated candidate isrc=${validated?.isrc}" }
+        validated?.isrc
     }
 
     suspend fun musicGateway(track: MetadataTrack): String? = withContext(Dispatchers.IO) {
@@ -224,10 +263,9 @@ class ISRCProviders : KoinComponent {
         }
 
         val body = res.decodeLogged<SoundplateResponse>("soundplate")
-        logger.i {
-            "[ISRC:soundplate] returned isrc=${body.isrc} name='${body.name}' artist='${body.artist}' " +
-                "album='${body.album}' year=${body.year} (input title='${track.title}' " +
-                "artist='${track.artists.firstOrNull()?.name}') — not validated against input"
+        if (!isReasonableIsrcMatch(body.name, body.artist, track)) {
+            logger.i { "[ISRC:soundplate] rejected unverified isrc=${body.isrc} ('${body.name}' by '${body.artist}')" }
+            return@withContext null
         }
         body.isrc
     }

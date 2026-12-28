@@ -28,12 +28,26 @@ import org.spotube.spotube.core.ui.misc.cleanDisplayText
 object PodcastFeedParser {
     private val CHANNEL_REGEX = Regex("(?is)<channel\\b[^>]*>(.*)</channel>")
     private val ITEM_REGEX = Regex("(?is)<item\\b[^>]*>(.*?)</item>")
-    private val CDATA_REGEX = Regex("(?is)^\\s*<!\\[CDATA\\[(.*?)]]>\\s*$")
+    private val CDATA_CHUNK_REGEX = Regex("(?is)<!\\[CDATA\\[(.*?)]]>")
+    private val NUMERIC_HEX_ENTITY_REGEX = Regex("&#x([0-9a-fA-F]+);")
+    private val NUMERIC_DEC_ENTITY_REGEX = Regex("&#([0-9]+);")
     private val ENCLOSURE_REGEX = Regex("(?is)<enclosure\\b([^>]*)/?>")
     private val IMAGE_TAG_REGEX = Regex("(?is)<image\\b[^>]*>(.*?)</image>")
     private val ITUNES_IMAGE_REGEX = Regex("(?is)<itunes:image\\b([^>]*)/?>")
     private val ITUNES_CATEGORY_REGEX = Regex("(?is)<itunes:category\\b([^>]*)/?>")
     private val PUB_DATE_SHORT_REGEX = Regex("^\\s*(?:[A-Za-z]{3},\\s*)?(\\d{1,2}\\s+[A-Za-z]{3}\\s+\\d{4})")
+    private val TAG_REGEXES: Map<String, Regex> = listOf(
+        "title", "itunes:author", "author", "dc:creator", "itunes:summary",
+        "description", "guid", "content:encoded", "pubDate", "itunes:duration", "url"
+    ).associateWith { tag ->
+        val escaped = Regex.escape(tag)
+        Regex("(?is)<$escaped\\b[^>]*>(.*?)</$escaped>")
+    }
+    private val ATTR_REGEXES: Map<String, Regex> = listOf("text", "url", "type", "href")
+        .associateWith { name ->
+            val escaped = Regex.escape(name)
+            Regex("(?is)\\b$escaped\\s*=\\s*(?:\"([^\"]*)\"|'([^']*)')")
+        }
 
     private val AUDIO_EXTENSIONS = setOf("mp3", "m4a", "aac", "ogg", "oga", "opus", "wav", "flac")
 
@@ -154,26 +168,69 @@ object PodcastFeedParser {
             ?.takeIf { it.isNotEmpty() }
 
     private fun extractRawText(xml: String, tag: String): String? {
-        val escaped = Regex.escape(tag)
-        val pattern = Regex("(?is)<$escaped\\b[^>]*>(.*?)</$escaped>")
+        val pattern = TAG_REGEXES[tag] ?: run {
+            val escaped = Regex.escape(tag)
+            Regex("(?is)<$escaped\\b[^>]*>(.*?)</$escaped>")
+        }
         val raw = pattern.find(xml)?.groupValues?.get(1) ?: return null
-        val unwrapped = CDATA_REGEX.find(raw)?.groupValues?.get(1) ?: decodeXmlEntities(raw)
+        val unwrapped = unwrapCdataAndEntities(raw)
         return unwrapped.trim().takeIf { it.isNotEmpty() }
     }
 
+    private fun unwrapCdataAndEntities(raw: String): String {
+        if (!raw.contains("<![CDATA[", ignoreCase = true)) {
+            return decodeXmlEntities(raw)
+        }
+        val sb = StringBuilder(raw.length)
+        var cursor = 0
+        for (match in CDATA_CHUNK_REGEX.findAll(raw)) {
+            if (match.range.first > cursor) {
+                sb.append(decodeXmlEntities(raw.substring(cursor, match.range.first)))
+            }
+            sb.append(match.groupValues[1])
+            cursor = match.range.last + 1
+        }
+        if (cursor < raw.length) {
+            sb.append(decodeXmlEntities(raw.substring(cursor)))
+        }
+        return sb.toString()
+    }
+
     private fun extractAttr(attributes: String, name: String): String? {
-        val escaped = Regex.escape(name)
-        val pattern = Regex("(?is)\\b$escaped\\s*=\\s*(?:\"([^\"]*)\"|'([^']*)')")
+        val pattern = ATTR_REGEXES[name] ?: run {
+            val escaped = Regex.escape(name)
+            Regex("(?is)\\b$escaped\\s*=\\s*(?:\"([^\"]*)\"|'([^']*)')")
+        }
         val match = pattern.find(attributes) ?: return null
         return match.groupValues[1].ifEmpty { match.groupValues[2] }.trim().takeIf { it.isNotEmpty() }
     }
 
-    private fun decodeXmlEntities(raw: String): String =
-        raw.replace("&amp;", "&")
+    private fun decodeXmlEntities(raw: String): String {
+        if (!raw.contains('&')) return raw
+        val withNumeric = raw
+            .let { text ->
+                NUMERIC_HEX_ENTITY_REGEX.replace(text) { match ->
+                    match.groupValues[1].toIntOrNull(16)
+                        ?.takeIf { it in 0x09..0xFFFF && !it.toChar().isSurrogate() }
+                        ?.toChar()?.toString()
+                        ?: match.value
+                }
+            }
+            .let { text ->
+                NUMERIC_DEC_ENTITY_REGEX.replace(text) { match ->
+                    match.groupValues[1].toIntOrNull(10)
+                        ?.takeIf { it in 0x09..0xFFFF && !it.toChar().isSurrogate() }
+                        ?.toChar()?.toString()
+                        ?: match.value
+                }
+            }
+        return withNumeric
             .replace("&lt;", "<")
             .replace("&gt;", ">")
             .replace("&quot;", "\"")
             .replace("&apos;", "'")
+            .replace("&amp;", "&")
+    }
 
     internal fun parseDurationMs(raw: String?): Long {
         val trimmed = raw?.trim().orEmpty()

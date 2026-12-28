@@ -81,8 +81,8 @@ fun AppBottombar(
                     spotColor = AppTheme.colors.onSurface.copy(alpha = 0.10f)
                 )
                 .clip(pillShape)
-                .background(AppTheme.colors.surface.copy(alpha = 0.82f))
-                .border(1.dp, AppTheme.colors.outline.copy(alpha = 0.65f), pillShape)
+                .background(AppTheme.colors.surface.copy(alpha = 0.97f))
+                .border(1.dp, AppTheme.colors.outline.copy(alpha = 0.85f), pillShape)
                 .padding(horizontal = 8.dp, vertical = 6.dp),
             horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
             verticalAlignment = Alignment.CenterVertically

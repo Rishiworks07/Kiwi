@@ -29,8 +29,10 @@ import org.spotube.spotube.modules.library.LibraryTab
 import org.spotube.spotube.modules.library.local.LocalPlaylist
 import org.spotube.spotube.modules.library.local.LocalPlaylistRepository
 import org.spotube.spotube.modules.library.local.reencodeLocalCoverBase64
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import org.spotube.spotube.core.ui.misc.AppErrorMapper
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -87,6 +89,7 @@ sealed interface LibraryPlaylistsState {
         val sourceFilter: LibrarySourceFilter
         val onlineAvailable: Boolean
         val nextPagination: PaginationStrategy?
+        val onlineError: String?
         val items: List<LibraryPlaylistEntry>
 
         data class Loaded(
@@ -96,7 +99,8 @@ sealed interface LibraryPlaylistsState {
             override val localItems: List<LocalPlaylist> = emptyList(),
             override val sourceFilter: LibrarySourceFilter = LibrarySourceFilter.All,
             override val onlineAvailable: Boolean = true,
-            override val nextPagination: PaginationStrategy? = null
+            override val nextPagination: PaginationStrategy? = null,
+            override val onlineError: String? = null
         ) : Data {
             override val items: List<LibraryPlaylistEntry> = mergedPlaylistItems(
                 onlineItems, savedOnDeviceItems, localItems, sourceFilter, onlineAvailable, query
@@ -109,7 +113,8 @@ sealed interface LibraryPlaylistsState {
                 localItems = localItems,
                 sourceFilter = sourceFilter,
                 onlineAvailable = onlineAvailable,
-                nextPagination = nextPagination
+                nextPagination = nextPagination,
+                onlineError = onlineError
             )
         }
 
@@ -120,7 +125,8 @@ sealed interface LibraryPlaylistsState {
             override val localItems: List<LocalPlaylist> = emptyList(),
             override val sourceFilter: LibrarySourceFilter = LibrarySourceFilter.All,
             override val onlineAvailable: Boolean = true,
-            override val nextPagination: PaginationStrategy? = null
+            override val nextPagination: PaginationStrategy? = null,
+            override val onlineError: String? = null
         ) : Data {
             override val items: List<LibraryPlaylistEntry> = mergedPlaylistItems(
                 onlineItems, savedOnDeviceItems, localItems, sourceFilter, onlineAvailable, query
@@ -241,23 +247,33 @@ class LibraryPlaylistsViewModel(
         }
     }
 
-    private suspend fun loadInitialData() = runCatching {
+    private suspend fun loadInitialData() {
         _state.value = LibraryPlaylistsState.Loading
-        // null (no plugin/logged out) still lands in Data with empty online items.
-        val result = repository.savedPlaylists()
-        _state.value = LibraryPlaylistsState.Data.Loaded(
-            onlineItems = result?.items ?: emptyList(),
-            nextPagination = result?.nextPagination
-        )
-    }.onFailure { e ->
-        logger.e(e) { "Failed to load playlists" }
-        _state.value = LibraryPlaylistsState.Error(e.message ?: getString(Res.string.common_unknown_error))
+        try {
+            // null (no plugin/logged out) still lands in Data with empty online items.
+            val result = repository.savedPlaylists()
+            _state.value = LibraryPlaylistsState.Data.Loaded(
+                onlineItems = result?.items ?: emptyList(),
+                nextPagination = result?.nextPagination,
+                onlineError = null
+            )
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Throwable) {
+            logger.e(e) { "Failed to load playlists" }
+            _state.value = LibraryPlaylistsState.Data.Loaded(
+                onlineItems = emptyList(),
+                nextPagination = null,
+                onlineError = AppErrorMapper.friendlySummary(e.message)
+            )
+        }
     }
 
-    suspend fun loadMoreData() = runCatching {
+    suspend fun loadMoreData() {
         val currentState = _state.value
-        if (currentState is LibraryPlaylistsState.Data.Loaded && currentState.nextPagination != null) {
-            _state.value = currentState.toLoadingMore()
+        if (currentState !is LibraryPlaylistsState.Data.Loaded || currentState.nextPagination == null) return
+        _state.value = currentState.toLoadingMore()
+        try {
             val result = repository.savedPlaylists(currentState.nextPagination)
             _state.value = LibraryPlaylistsState.Data.Loaded(
                 query = currentState.query,
@@ -266,12 +282,17 @@ class LibraryPlaylistsViewModel(
                 localItems = currentState.localItems,
                 sourceFilter = currentState.sourceFilter,
                 onlineAvailable = currentState.onlineAvailable,
-                nextPagination = result?.nextPagination
+                nextPagination = result?.nextPagination,
+                onlineError = null
+            )
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Throwable) {
+            logger.e(e) { "Failed to load more playlists" }
+            _state.value = currentState.copy(
+                onlineError = AppErrorMapper.friendlySummary(e.message)
             )
         }
-    }.onFailure { e ->
-        logger.e(e) { "Failed to load more playlists" }
-        _state.value = LibraryPlaylistsState.Error(e.message ?: getString(Res.string.common_unknown_error))
     }
 
     fun onQueryChange(query: String) {
