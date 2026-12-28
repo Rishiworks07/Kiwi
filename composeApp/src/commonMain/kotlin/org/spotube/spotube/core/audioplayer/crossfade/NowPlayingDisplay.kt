@@ -52,11 +52,17 @@ class NowPlayingDisplay(
         outgoing?.let { out -> entries.getOrNull(playlist.indexOfFirst { it.url == out.item.url }) } ?: current
     }.stateIn(scope, SharingStarted.Eagerly, queue.currentQueueEntryFlow.value)
 
-    val position: StateFlow<Duration> = combine(audioPlayer.positionFlow, crossfade.outgoing) { position, outgoing ->
-        outgoing?.position ?: position
+    val position: StateFlow<Duration> = combine(
+        audioPlayer.positionFlow,
+        audioPlayer.playlistFlow,
+        crossfade.outgoing) { position, playlist, outgoing ->
+        if (outgoing != null && playlist.any { it.url == outgoing.item.url }) outgoing.position else position
     }.stateIn(scope, SharingStarted.Eagerly, audioPlayer.positionFlow.value)
 
-    val duration: StateFlow<Duration> = combine(audioPlayer.durationFlow, crossfade.outgoing) { duration, outgoing ->
-        outgoing?.duration ?: duration
+    val duration: StateFlow<Duration> = combine(
+        audioPlayer.durationFlow,
+        audioPlayer.playlistFlow,
+        crossfade.outgoing) { duration, playlist, outgoing ->
+        if (outgoing != null && playlist.any { it.url == outgoing.item.url }) outgoing.duration else duration
     }.stateIn(scope, SharingStarted.Eagerly, audioPlayer.durationFlow.value)
 }

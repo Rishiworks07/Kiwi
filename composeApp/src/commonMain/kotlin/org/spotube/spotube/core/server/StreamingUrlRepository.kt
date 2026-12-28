@@ -208,14 +208,18 @@ class StreamingUrlRepository(
                 sources.firstNotNullOfOrNull { src ->
                     when (src) {
                         is AudioSource.Streamed -> {
-                            matchedTracksRepository.saveTrackSource(track, src.toBasic(), audioPlugin.pluginId)
+                            if (src.confidence >= MIN_PERSIST_MATCH_CONFIDENCE) {
+                                matchedTracksRepository.saveTrackSource(track, src.toBasic(), audioPlugin.pluginId)
+                            }
                             src
                         }
 
                         is AudioSource.Basic -> {
-                            matchedTracksRepository.saveTrackSource(track, src, audioPlugin.pluginId)
-                            audioAPI.getStreamsOfAudioSource(src)
-                                .firstOrNull()
+                            val resolved = audioAPI.getStreamsOfAudioSource(src).firstOrNull()
+                            if (resolved != null && src.confidence >= MIN_PERSIST_MATCH_CONFIDENCE) {
+                                matchedTracksRepository.saveTrackSource(track, src, audioPlugin.pluginId)
+                            }
+                            resolved
                         }
                     }
                 }
@@ -383,6 +387,7 @@ class StreamingUrlRepository(
  * resolved against the YouTube origin; progressive URLs are returned unchanged.
  */
 private val AUDIO_PLUGIN_LOAD_TIMEOUT = 30.seconds
+private const val MIN_PERSIST_MATCH_CONFIDENCE = 0.45f
 
 internal fun normalizeManifestUrl(url: String, protocol: StreamProtocol): String {
     if (url.startsWith("http")) return url

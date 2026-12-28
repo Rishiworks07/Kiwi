@@ -106,6 +106,7 @@ actual class AudioPlayer actual constructor(context: Any) : AudioPlayerInterface
 
     private var currentIndex = -1
     private var pendingNextIndex: Int? = null
+    private var suppressStoppedIdle = false
     private var shuffleEnabled = false
     private var disposed = false
     private var hasStartedPlayback = false
@@ -283,6 +284,12 @@ actual class AudioPlayer actual constructor(context: Any) : AudioPlayerInterface
             }
 
             override fun stopped(mediaListPlayer: uk.co.caprica.vlcj.player.list.MediaListPlayer) {
+                lock.withLock {
+                    if (suppressStoppedIdle) {
+                        suppressStoppedIdle = false
+                        return
+                    }
+                }
                 _playerState.tryEmit(PlayerState.IDLE)
             }
 
@@ -408,6 +415,17 @@ actual class AudioPlayer actual constructor(context: Any) : AudioPlayerInterface
         lock.withLock {
             if (disposed) return
 
+            // Stop any active stream before swapping the media list so old audio can never
+            // keep playing under newly emitted metadata (empty/clear or autoPlay=false).
+            val shouldStop = hasStartedPlayback ||
+                _playerState.value == PlayerState.PLAYING ||
+                _playerState.value == PlayerState.BUFFERING
+            pendingNextIndex = null
+            suppressStoppedIdle = shouldStop && playlist.isNotEmpty() && !autoPlay
+            if (shouldStop) {
+                mediaListPlayer.controls().stop()
+            }
+
             originalPlaylist.clear()
             originalPlaylist.addAll(playlist)
             currentPlaylist.clear()
@@ -420,6 +438,8 @@ actual class AudioPlayer actual constructor(context: Any) : AudioPlayerInterface
 
             if (currentPlaylist.isEmpty()) {
                 currentIndex = -1
+                hasStartedPlayback = false
+                suppressStoppedIdle = false
                 _currentMediaItem.tryEmit(null)
                 _playerState.tryEmit(PlayerState.IDLE)
                 _duration.tryEmit(Duration.ZERO)
@@ -433,8 +453,12 @@ actual class AudioPlayer actual constructor(context: Any) : AudioPlayerInterface
             _currentMediaItem.tryEmit(currentPlaylist[normalizedStartPosition])
 
             hasStartedPlayback = false
+            _position.tryEmit(Duration.ZERO)
+            _duration.tryEmit(currentPlaylist[normalizedStartPosition].duration)
+            _bufferingPosition.tryEmit(Duration.ZERO)
             applyTrackGainDirect(currentPlaylist[normalizedStartPosition].url)
             if (autoPlay) {
+                pendingNextIndex = normalizedStartPosition
                 mediaListPlayer.controls().play(normalizedStartPosition)
             } else {
                 _playerState.tryEmit(PlayerState.PAUSED)
@@ -487,6 +511,14 @@ actual class AudioPlayer actual constructor(context: Any) : AudioPlayerInterface
 
             if (removalIndices.isEmpty()) return
 
+            val removedCurrent = currentIndex in removalIndices
+            val wasPlaying = _playerState.value == PlayerState.PLAYING || _playerState.value == PlayerState.BUFFERING
+            if (removedCurrent) {
+                pendingNextIndex = null
+                suppressStoppedIdle = currentPlaylist.size > removalIndices.size && !wasPlaying
+                mediaListPlayer.controls().stop()
+            }
+
             removalIndices.asReversed().forEach { index ->
                 mediaList.media().remove(index)
                 currentPlaylist.removeAt(index)
@@ -494,12 +526,31 @@ actual class AudioPlayer actual constructor(context: Any) : AudioPlayerInterface
 
             if (currentPlaylist.isEmpty()) {
                 currentIndex = -1
+                hasStartedPlayback = false
+                suppressStoppedIdle = false
                 _currentMediaItem.tryEmit(null)
-                mediaListPlayer.controls().stop()
                 _playerState.tryEmit(PlayerState.IDLE)
-            } else {
+                _duration.tryEmit(Duration.ZERO)
+                _position.tryEmit(Duration.ZERO)
+                _bufferingPosition.tryEmit(Duration.ZERO)
+            } else if (removedCurrent) {
                 currentIndex = currentIndex.coerceIn(0, currentPlaylist.lastIndex)
-                _currentMediaItem.tryEmit(currentPlaylist.getOrNull(currentIndex))
+                val replacement = currentPlaylist[currentIndex]
+                hasStartedPlayback = false
+                _currentMediaItem.tryEmit(replacement)
+                _position.tryEmit(Duration.ZERO)
+                _duration.tryEmit(replacement.duration)
+                _bufferingPosition.tryEmit(Duration.ZERO)
+                applyTrackGainDirect(replacement.url)
+                if (wasPlaying) {
+                    pendingNextIndex = currentIndex
+                    mediaListPlayer.controls().play(currentIndex)
+                } else {
+                    _playerState.tryEmit(PlayerState.PAUSED)
+                }
+            } else {
+                val removedBeforeCurrent = removalIndices.count { it < currentIndex }
+                currentIndex = (currentIndex - removedBeforeCurrent).coerceIn(0, currentPlaylist.lastIndex)
             }
 
             _playlist.tryEmit(currentPlaylist.toList())
