@@ -82,6 +82,22 @@ internal actual fun saveDownloadFile(
     }
 }
 
+internal actual fun downloadedFileExists(location: String): Boolean {
+    if (location.isBlank()) return false
+    if (location.startsWith("content:")) {
+        val context = GlobalContext.get().get<Context>()
+        return runCatching {
+            context.contentResolver.openAssetFileDescriptor(Uri.parse(location), "r")?.use { fd ->
+                fd.length != 0L
+            } ?: false
+        }.getOrDefault(false)
+    }
+    return runCatching {
+        val meta = FileSystem.SYSTEM.metadataOrNull(location.toPath())
+        meta != null && (meta.size ?: 0L) > 0L
+    }.getOrDefault(false)
+}
+
 private fun writeToDocumentTree(
     context: Context,
     treeUri: Uri,

@@ -121,7 +121,7 @@ class PodcastRepository(
                     category = item.primaryGenreName?.trim().orEmpty(),
                 )
             }
-            Result.success(shows)
+            Result.success(deduplicatePodcastShows(shows))
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -185,3 +185,11 @@ class PodcastRepository(
         const val RSS_ACCEPT_HEADER = "application/rss+xml, application/xml, text/xml;q=0.9, */*;q=0.8"
     }
 }
+
+/**
+ * Apple's iTunes Search API occasionally returns duplicate entries pointing at the same RSS feed
+ * (for example, region or repackaged listings). Keep the first match in API relevance order so
+ * Compose lazy lists never crash on duplicate keys.
+ */
+internal fun deduplicatePodcastShows(shows: List<PodcastShow>): List<PodcastShow> =
+    shows.distinctBy { it.feedUrl.trim() }

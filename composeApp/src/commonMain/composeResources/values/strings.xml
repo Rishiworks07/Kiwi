@@ -236,9 +236,14 @@
     <string name="downloads_saved_to">Saved to %1$s</string>
     <string name="downloads_clear_completed">Clear completed</string>
     <string name="downloads_empty">No downloads yet</string>
+    <string name="downloads_empty_subtitle">Songs you download in KIWI appear here ready to play offline.</string>
+    <string name="downloads_play_all">Play all</string>
+    <string name="downloads_shuffle">Shuffle</string>
+    <string name="downloads_action_play">Play</string>
     <string name="downloads_status_downloading">Downloading %1$d%</string>
     <string name="downloads_status_queued">Queued</string>
     <string name="downloads_status_completed">Completed</string>
+    <string name="downloads_status_offline">Available offline</string>
     <string name="downloads_status_cancelled">Cancelled</string>
     <string name="downloads_status_failed">Failed</string>
     <string name="downloads_status_failed_error">Failed: %1$s</string>
@@ -1049,6 +1054,12 @@
     <string name="search_no_podcasts">No podcasts found</string>
     <string name="search_no_users">No users found</string>
     <string name="search_clear_query">Clear search</string>
+    <string name="search_recent_title">Recent searches</string>
+    <string name="search_clear_history_short">Clear all</string>
+    <string name="search_clear_history_title">Clear search history?</string>
+    <string name="search_clear_history_message">This removes all of your recent searches from this device.</string>
+    <string name="search_clear_history_confirm">Clear</string>
+    <string name="search_remove_recent">Remove from history</string>
     <string name="search_music_plugin_hint">Select a metadata plugin to search songs, albums and artists alongside podcasts.</string>
     <string name="search_open_plugins">Manage plugins</string>
     <string name="search_warm_crates">Digging through the crates...</string>

@@ -40,6 +40,8 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
@@ -64,16 +66,19 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -87,17 +92,20 @@ import org.jetbrains.compose.resources.stringResource
 import org.koin.compose.koinInject
 import org.koin.compose.viewmodel.koinViewModel
 import org.spotube.millennium.adaptive.WindowBreakpoints
-import org.spotube.millennium.composables.MillenniumAutocomplete
 import org.spotube.millennium.composables.MillenniumButton
 import org.spotube.millennium.composables.MillenniumButtonStyle
 import org.spotube.millennium.composables.MillenniumCard
+import org.spotube.millennium.composables.MillenniumDialog
+import org.spotube.millennium.composables.MillenniumDialogBody
+import org.spotube.millennium.composables.MillenniumDialogClose
+import org.spotube.millennium.composables.MillenniumDialogFooter
+import org.spotube.millennium.composables.MillenniumDialogHeader
+import org.spotube.millennium.composables.MillenniumDialogTitle
 import org.spotube.millennium.composables.MillenniumIconButton
 import org.spotube.millennium.composables.MillenniumIconButtonStyle
-import org.spotube.spotube.core.ui.theming.AppIcon
-import org.spotube.millennium.composables.MillenniumListTile
 import org.spotube.millennium.composables.MillenniumMarqueeProgress
-import org.spotube.millennium.composables.MillenniumText
-import org.spotube.millennium.theme.MillenniumTheme
+import org.spotube.millennium.composables.MillenniumTextField
+import org.spotube.spotube.core.ui.theming.AppIcon
 import org.spotube.plugin_interfaces.plugin_apis.metadata.album.MetadataAlbum
 import org.spotube.plugin_interfaces.plugin_apis.metadata.artist.MetadataArtist
 import org.spotube.plugin_interfaces.plugin_apis.metadata.playlist.MetadataPlaylist
@@ -136,13 +144,15 @@ import org.spotube.spotube.modules.podcast.PodcastShow
 import org.spotube.spotube.modules.podcast.PodcastShowCard
 import org.spotube.spotube.modules.podcast.isSafeHttpUrl
 import org.spotube.spotube.modules.shell.LocalAppShellBottomInset
+import org.spotube.spotube.resources.iconsax.FluentDismiss
 import org.spotube.spotube.resources.iconsax.Iconsax
-import org.spotube.spotube.resources.iconsax.IconsaxCloseSquare
 import org.spotube.spotube.resources.iconsax.IconsaxHeadphone
+import org.spotube.spotube.resources.iconsax.IconsaxSearch
 import org.spotube.spotube.resources.iconsax.IconsaxSearchBroken
-import org.spotube.spotube.resources.iconsax.IconsaxTrash
 import org.spotube.spotube.resources.iconsax.InconsaxClock
 import spotube.composeapp.generated.resources.Res
+import spotube.composeapp.generated.resources.common_cancel
+import spotube.composeapp.generated.resources.common_close_dialog
 import spotube.composeapp.generated.resources.common_retry
 import spotube.composeapp.generated.resources.library_tab_albums
 import spotube.composeapp.generated.resources.library_tab_artists
@@ -150,7 +160,10 @@ import spotube.composeapp.generated.resources.library_tab_playlists
 import spotube.composeapp.generated.resources.podcasts_no_results
 import spotube.composeapp.generated.resources.podcasts_open_feed
 import spotube.composeapp.generated.resources.podcasts_search_placeholder
-import spotube.composeapp.generated.resources.search_clear_history
+import spotube.composeapp.generated.resources.search_clear_history_confirm
+import spotube.composeapp.generated.resources.search_clear_history_message
+import spotube.composeapp.generated.resources.search_clear_history_short
+import spotube.composeapp.generated.resources.search_clear_history_title
 import spotube.composeapp.generated.resources.search_clear_query
 import spotube.composeapp.generated.resources.search_loading_albums
 import spotube.composeapp.generated.resources.search_loading_artists
@@ -167,6 +180,8 @@ import spotube.composeapp.generated.resources.search_no_search_types
 import spotube.composeapp.generated.resources.search_no_users
 import spotube.composeapp.generated.resources.search_open_plugins
 import spotube.composeapp.generated.resources.search_placeholder_all
+import spotube.composeapp.generated.resources.search_recent_title
+import spotube.composeapp.generated.resources.search_remove_recent
 import spotube.composeapp.generated.resources.search_results_title
 import spotube.composeapp.generated.resources.search_searching
 import spotube.composeapp.generated.resources.search_section_podcasts
@@ -207,6 +222,7 @@ fun SearchScreen(viewModel: SearchScreenViewModel = koinViewModel()) {
     val scope = rememberCoroutineScope()
     val savedTrackIds by viewModel.savedTrackIds.collectAsStateWithLifecycle()
     var showAddToPlaylistPicker by remember { mutableStateOf(false) }
+    var showClearHistoryDialog by remember { mutableStateOf(false) }
     var tracksToAddToPlaylist by remember { mutableStateOf<List<MetadataTrack>>(emptyList()) }
     val currentUserId by viewModel.currentUserId.collectAsStateWithLifecycle()
 
@@ -379,16 +395,6 @@ fun SearchScreen(viewModel: SearchScreenViewModel = koinViewModel()) {
                     focusManager.clearFocus()
                     viewModel.submitSearch()
                 },
-                recentSearchSuggestions = state.recentSearchSuggestions,
-                onRecentSearchClick = { search ->
-                    viewModel.applyRecentSearch(search)
-                    keyboardController?.hide()
-                    focusManager.clearFocus()
-                },
-                onClearAllRecentSearches = {
-                    viewModel.clearAllRecentSearches()
-                    focusManager.clearFocus()
-                },
             )
         } else {
             ApplicationMainBar(backButton = false)
@@ -412,16 +418,6 @@ fun SearchScreen(viewModel: SearchScreenViewModel = koinViewModel()) {
                             focusManager.clearFocus()
                             viewModel.submitSearch()
                         },
-                        recentSearchSuggestions = state.recentSearchSuggestions,
-                        onRecentSearchClick = { search ->
-                            viewModel.applyRecentSearch(search)
-                            keyboardController?.hide()
-                            focusManager.clearFocus()
-                        },
-                        onClearAllRecentSearches = {
-                            viewModel.clearAllRecentSearches()
-                            focusManager.clearFocus()
-                        }
                     )
                 }
 
@@ -432,8 +428,41 @@ fun SearchScreen(viewModel: SearchScreenViewModel = koinViewModel()) {
                 )
             }
 
-            val searchTabStateHolder = rememberSaveableStateHolder()
-            searchTabStateHolder.SaveableStateProvider(selectedTab) {
+            if (state.query.isBlank() && state.recentSearches.isNotEmpty()) {
+                Column(modifier = Modifier.fillMaxWidth().weight(1f)) {
+                    val pluginError = state.metadataPluginError
+                    if (!state.hasMetadataPlugin && !state.isLoadingSearchTypes) {
+                        SearchMusicHintCard(
+                            message = stringResource(Res.string.search_music_plugin_hint),
+                            actionLabel = stringResource(Res.string.search_open_plugins),
+                            onAction = { navigationCommands.navigateTo(Routes.Plugins) },
+                        )
+                    } else if (state.hasMetadataPlugin && pluginError != null) {
+                        SearchMusicHintCard(
+                            message = pluginError,
+                            actionLabel = stringResource(Res.string.common_retry),
+                            onAction = viewModel::retryCurrentSearch,
+                        )
+                    }
+                    RecentSearchesSection(
+                        recentSearches = state.recentSearches,
+                        onSearchClick = { search ->
+                            keyboardController?.hide()
+                            focusManager.clearFocus()
+                            viewModel.applyRecentSearch(search)
+                        },
+                        onRemoveClick = viewModel::removeRecentSearch,
+                        onClearAllClick = {
+                            keyboardController?.hide()
+                            focusManager.clearFocus()
+                            showClearHistoryDialog = true
+                        },
+                        modifier = Modifier.weight(1f).fillMaxWidth(),
+                    )
+                }
+            } else {
+                val searchTabStateHolder = rememberSaveableStateHolder()
+                searchTabStateHolder.SaveableStateProvider(selectedTab) {
                 when (selectedTab) {
                     SearchTab.ALL -> {
                         SearchAllTab(
@@ -569,7 +598,18 @@ fun SearchScreen(viewModel: SearchScreenViewModel = koinViewModel()) {
                         )
                     }
                 }
+                }
             }
+        }
+
+        if (showClearHistoryDialog) {
+            ClearSearchHistoryDialog(
+                onConfirm = {
+                    showClearHistoryDialog = false
+                    viewModel.clearAllRecentSearches()
+                },
+                onDismiss = { showClearHistoryDialog = false },
+            )
         }
 
         AddToPlaylistPicker(
@@ -594,11 +634,7 @@ private fun SearchBar(
     onQueryChange: (String) -> Unit,
     onClearQuery: () -> Unit,
     onSubmit: () -> Unit,
-    recentSearchSuggestions: List<String>,
-    onRecentSearchClick: (String) -> Unit,
-    onClearAllRecentSearches: () -> Unit
 ) {
-    val hasRecentSearchSuggestions = recentSearchSuggestions.isNotEmpty()
     val searchState = rememberTextFieldState(query)
     var lastEmittedQuery by remember { mutableStateOf(query) }
 
@@ -617,30 +653,24 @@ private fun SearchBar(
         }
     }
 
-    Row(
+    Box(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 16.dp)
-            .padding(bottom = 8.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp)
+            .padding(start = 16.dp, end = 16.dp, top = 10.dp, bottom = 8.dp),
     ) {
-        MillenniumAutocomplete(
+        MillenniumTextField(
             state = searchState,
-            suggestions = recentSearchSuggestions,
-            onSuggestionSelected = onRecentSearchClick,
-            suggestionLabel = { it },
-            leadingContent = {
-                AppIcon(
-                    imageVector = Iconsax.InconsaxClock,
-                    contentDescription = null,
-                    modifier = Modifier.size(16.dp),
-                    tint = AppTheme.colors.onSurfaceVariant
-                )
-            },
+            label = "",
             placeholder = placeholder,
+            minimumHeight = 46.dp,
+            contentPadding = PaddingValues(
+                start = 42.dp,
+                top = 10.dp,
+                bottom = 10.dp,
+                end = if (query.isNotEmpty()) 44.dp else 14.dp,
+            ),
             modifier = Modifier
-                .weight(1f)
+                .fillMaxWidth()
                 .onPreviewKeyEvent { event ->
                     if (event.type == KeyEventType.KeyDown &&
                         (event.key == Key.Enter || event.key == Key.NumPadEnter)
@@ -651,42 +681,151 @@ private fun SearchBar(
                         false
                     }
                 },
-            menuHeader = if (hasRecentSearchSuggestions) {
-                {
-                    MillenniumListTile(
-                        title = {
-                            MillenniumText(
-                                text = stringResource(Res.string.search_clear_history),
-                                color = AppTheme.colors.error,
-                                style = AppTheme.typography.bodyMedium
-                            )
-                        },
-                        leading = {
-                            AppIcon(
-                                imageVector = Iconsax.IconsaxTrash,
-                                contentDescription = null,
-                                modifier = Modifier.size(16.dp),
-                                tint = AppTheme.colors.error
-                            )
-                        },
-                        onClick = onClearAllRecentSearches,
-                        minimumHeight = 36.dp,
-                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
-                        leadingSpacing = 8.dp,
-                        shape = AppTheme.shapes.small
-                    )
-                }
-            } else {
-                null
-            }
+        )
+        AppIcon(
+            imageVector = Iconsax.IconsaxSearch,
+            contentDescription = null,
+            modifier = Modifier
+                .align(Alignment.CenterStart)
+                .padding(start = 14.dp)
+                .size(18.dp),
+            tint = AppTheme.colors.onSurfaceVariant,
         )
         if (query.isNotEmpty()) {
             MillenniumIconButton(
-                icon = Iconsax.IconsaxCloseSquare,
+                icon = Iconsax.FluentDismiss,
                 contentDescription = stringResource(Res.string.search_clear_query),
                 onClick = onClearQuery,
                 style = MillenniumIconButtonStyle.Quiet,
+                modifier = Modifier
+                    .align(Alignment.CenterEnd)
+                    .padding(end = 4.dp),
             )
+        }
+    }
+}
+
+@Composable
+private fun RecentSearchesSection(
+    recentSearches: List<String>,
+    onSearchClick: (String) -> Unit,
+    onRemoveClick: (String) -> Unit,
+    onClearAllClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val bottomInset = LocalAppShellBottomInset.current
+    val imeBottom = with(LocalDensity.current) { WindowInsets.ime.getBottom(this).toDp() }
+    val uniqueSearches = remember(recentSearches) {
+        recentSearches.distinctBy { it.lowercase() }
+    }
+
+    LazyColumn(
+        modifier = modifier,
+        contentPadding = PaddingValues(
+            start = 16.dp,
+            end = 16.dp,
+            top = 8.dp,
+            bottom = maxOf(bottomInset, imeBottom) + 16.dp,
+        ),
+        verticalArrangement = Arrangement.spacedBy(2.dp),
+    ) {
+        item(key = "recent_header") {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(bottom = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Text(
+                    text = stringResource(Res.string.search_recent_title),
+                    style = AppTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                    color = AppTheme.colors.onSurfaceVariant,
+                )
+                MillenniumButton(
+                    onClick = onClearAllClick,
+                    style = MillenniumButtonStyle.Quiet,
+                    minSize = DpSize(0.dp, 32.dp),
+                    padding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                ) {
+                    Text(
+                        text = stringResource(Res.string.search_clear_history_short),
+                        style = AppTheme.typography.labelMedium,
+                        color = AppTheme.colors.onSurfaceVariant,
+                        maxLines = 1,
+                    )
+                }
+            }
+        }
+        items(uniqueSearches, key = { "recent:${it.lowercase()}" }) { term ->
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 48.dp)
+                    .clip(AppTheme.shapes.medium)
+                    .clickable { onSearchClick(term) }
+                    .padding(start = 10.dp, end = 2.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                AppIcon(
+                    imageVector = Iconsax.InconsaxClock,
+                    contentDescription = null,
+                    modifier = Modifier.size(18.dp),
+                    tint = AppTheme.colors.onSurfaceVariant,
+                )
+                Text(
+                    text = term,
+                    style = AppTheme.typography.bodyLarge,
+                    color = AppTheme.colors.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+                MillenniumIconButton(
+                    icon = Iconsax.FluentDismiss,
+                    contentDescription = stringResource(Res.string.search_remove_recent),
+                    onClick = { onRemoveClick(term) },
+                    style = MillenniumIconButtonStyle.Quiet,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun ClearSearchHistoryDialog(
+    onConfirm: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    MillenniumDialog(
+        visible = true,
+        onDismissRequest = onDismiss,
+    ) {
+        MillenniumDialogHeader {
+            MillenniumDialogTitle(text = stringResource(Res.string.search_clear_history_title))
+            MillenniumDialogClose(contentDescription = stringResource(Res.string.common_close_dialog))
+        }
+        MillenniumDialogBody(scrollable = false) {
+            Text(
+                text = stringResource(Res.string.search_clear_history_message),
+                style = AppTheme.typography.bodyMedium,
+                color = AppTheme.colors.onSurfaceVariant,
+            )
+        }
+        MillenniumDialogFooter {
+            MillenniumButton(
+                onClick = onDismiss,
+                style = MillenniumButtonStyle.Secondary,
+            ) {
+                Text(stringResource(Res.string.common_cancel))
+            }
+            MillenniumButton(
+                onClick = onConfirm,
+                style = MillenniumButtonStyle.Danger,
+            ) {
+                Text(stringResource(Res.string.search_clear_history_confirm))
+            }
         }
     }
 }
@@ -796,7 +935,7 @@ private fun SearchAllTab(
                 SearchHorizontalSection(
                     title = stringResource(Res.string.search_section_podcasts),
                     onSeeAll = { onSeeAll(SearchTab.PODCAST) }) {
-                    podcasts.items.forEach { show ->
+                    podcasts.items.distinctBy { it.feedUrl }.forEach { show ->
                         item(key = "pod:${show.feedUrl}") {
                             PodcastShowCard(
                                 show = show,
@@ -811,8 +950,8 @@ private fun SearchAllTab(
                 SearchHorizontalSection(
                     title = stringResource(Res.string.library_tab_playlists),
                     onSeeAll = { onSeeAll(SearchTab.PLAYLIST) }) {
-                    playlists.items.forEach { playlist ->
-                        item(key = playlist.id) { PlaylistCard(playlist = playlist) }
+                    playlists.items.distinctBy { it.id }.forEach { playlist ->
+                        item(key = "pl:${playlist.id}") { PlaylistCard(playlist = playlist) }
                     }
                 }
             }
@@ -821,8 +960,8 @@ private fun SearchAllTab(
                 SearchHorizontalSection(
                     title = stringResource(Res.string.library_tab_albums),
                     onSeeAll = { onSeeAll(SearchTab.ALBUM) }) {
-                    albums.items.forEach { album ->
-                        item(key = album.id) { AlbumCard(album = album) }
+                    albums.items.distinctBy { it.id }.forEach { album ->
+                        item(key = "alb:${album.id}") { AlbumCard(album = album) }
                     }
                 }
             }
@@ -831,8 +970,8 @@ private fun SearchAllTab(
                 SearchHorizontalSection(
                     title = stringResource(Res.string.library_tab_artists),
                     onSeeAll = { onSeeAll(SearchTab.ARTIST) }) {
-                    artists.items.forEach { artist ->
-                        item(key = artist.id) { ArtistCard(artist = artist) }
+                    artists.items.distinctBy { it.id }.forEach { artist ->
+                        item(key = "art:${artist.id}") { ArtistCard(artist = artist) }
                     }
                 }
             }
@@ -841,8 +980,8 @@ private fun SearchAllTab(
                 SearchHorizontalSection(
                     title = stringResource(Res.string.search_section_users),
                     onSeeAll = { onSeeAll(SearchTab.USER) }) {
-                    users.items.forEach { user ->
-                        item(key = user.id) { UserCard(user = user) }
+                    users.items.distinctBy { it.id }.forEach { user ->
+                        item(key = "usr:${user.id}") { UserCard(user = user) }
                     }
                 }
             }
@@ -1017,7 +1156,7 @@ private fun SearchPodcastsTab(
                         bottom = bottomInset + 16.dp
                     )
                 ) {
-                    items(podcasts.items, key = { "pod:${it.feedUrl}" }) { show ->
+                    items(podcasts.items.distinctBy { it.feedUrl }, key = { "pod:${it.feedUrl}" }) { show ->
                         PodcastResultRow(
                             show = show,
                             subscribed = show.feedUrl in subscribedUrls,

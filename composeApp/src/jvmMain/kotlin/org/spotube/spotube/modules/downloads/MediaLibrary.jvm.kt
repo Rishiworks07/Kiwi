@@ -41,3 +41,11 @@ internal actual fun saveDownloadFile(
     fs.copy(sourceFile, finalPath)
     return finalPath.toString()
 }
+
+internal actual fun downloadedFileExists(location: String): Boolean {
+    if (location.isBlank()) return false
+    return runCatching {
+        val meta = FileSystem.SYSTEM.metadataOrNull(location.toPath())
+        meta != null && (meta.size ?: 0L) > 0L
+    }.getOrDefault(false)
+}

@@ -215,6 +215,67 @@ class MediaLibraryUiTest {
     }
 
     @Test
+    fun playableDownloadsShowOfflineActionsAndTriggerPlayCallbacks() {
+        var playedId: String? = null
+        var playAllClicks = 0
+        var shuffleClicks = 0
+        val output = File("build/reports/media-library-ui").apply { mkdirs() }
+        val state = downloadsUiState(
+            listOf(
+                downloadItems[0],
+                downloadItems[1].copy(savedLocation = "/music/two.mp3"),
+            )
+        )
+        assertEquals(1, state.playableCount)
+        for (theme in listOf(Theme.LIGHT, Theme.DARK)) {
+            ImageComposeScene(360, 660) {
+                SpotubeTheme(UserSettings(theme = theme)) {
+                    Box(Modifier.fillMaxSize().background(MillenniumTheme.colors.background)) {
+                        DownloadsContent(
+                            state = state,
+                            onCancel = {},
+                            onRetry = {},
+                            onRemove = {},
+                            onClearCompleted = {},
+                            modifier = Modifier.padding(horizontal = 12.dp),
+                            onPlay = { playedId = it },
+                            onPlayAll = { playAllClicks++ },
+                            onShuffleAll = { shuffleClicks++ },
+                        )
+                    }
+                }
+            }.use { scene ->
+                repeat(6) { scene.render().close() }
+                val nodes = allNodes(scene)
+                val texts = nodes.flatMap { it.config.getOrNull(SemanticsProperties.Text).orEmpty() }
+                    .map { it.text }
+                assertTrue("Play all" in texts)
+                assertTrue("Shuffle" in texts)
+                assertTrue("Available offline" in texts)
+                if (theme == Theme.LIGHT) {
+                    nodes.first {
+                        it.config.getOrNull(SemanticsActions.OnClick) != null &&
+                            it.config.getOrNull(SemanticsProperties.Text)?.any { t -> t.text == "Play all" } == true
+                    }.config[SemanticsActions.OnClick].action?.invoke()
+                    nodes.first {
+                        it.config.getOrNull(SemanticsActions.OnClick) != null &&
+                            it.config.getOrNull(SemanticsProperties.Text)?.any { t -> t.text == "Shuffle" } == true
+                    }.config[SemanticsActions.OnClick].action?.invoke()
+                    nodes.first {
+                        it.config.getOrNull(SemanticsActions.OnClick) != null &&
+                            it.config.getOrNull(SemanticsProperties.ContentDescription)
+                                ?.contains("Play") == true
+                    }.config[SemanticsActions.OnClick].action?.invoke()
+                }
+                File(output, "downloads-playable-$theme-360.png").writeBytes(bytes(scene, 0))
+            }
+        }
+        assertEquals(1, playAllClicks)
+        assertEquals(1, shuffleClicks)
+        assertEquals("2", playedId)
+    }
+
+    @Test
     fun renderScreensAndCollectionModesInLightAndDark() {
         val output = File("build/reports/media-library-ui").apply { mkdirs() }
         for (theme in listOf(Theme.DARK, Theme.LIGHT)) {

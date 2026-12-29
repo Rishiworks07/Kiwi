@@ -72,4 +72,26 @@ class PodcastRepositoryTest {
         file.writeBytes(byteArrayOf(0x01, 0x02, 0x03, 0x7F, 0x42))
         assertTrue(repo.subscriptionsFlow.first().isEmpty())
     }
+
+    @Test
+    fun deduplicatePodcastShowsRemovesDuplicateFeedUrlsKeepingFirstOrder() {
+        val first = PodcastShow(
+            feedUrl = "https://feeds.acast.com/public/shows/6a55242c7987e974eaf4ba29",
+            title = "The Desi Crime Podcast",
+            author = "Aishwarya & Aryaan",
+        )
+        val duplicate = first.copy(feedUrl = "  ${first.feedUrl}  ", title = "The Desi Crime Podcast (dup)")
+        val second = PodcastShow(
+            feedUrl = "https://anchor.fm/s/45629770/podcast/rss",
+            title = "Gujarati Desi Crime Podcast",
+        )
+        val third = PodcastShow(
+            feedUrl = "https://www.omnycontent.com/d/playlist/example/podcast.rss",
+            title = "Desi Crime Stories",
+        )
+        val thirdDuplicate = third.copy(title = "Desi Crime Stories (dup)")
+
+        val result = deduplicatePodcastShows(listOf(first, duplicate, second, third, thirdDuplicate))
+        assertEquals(listOf(first, second, third), result)
+    }
 }

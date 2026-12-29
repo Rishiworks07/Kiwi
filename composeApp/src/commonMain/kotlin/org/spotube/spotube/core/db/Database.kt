@@ -129,6 +129,16 @@ class Database(val paths: Paths) {
         )
     }
 
+    /**
+     * Metadata for tracks downloaded by KIWI (title, artists, album, duration, artwork URL, and
+     * saved file path / content URI) so Downloads remains browsable and playable offline across restarts.
+     */
+    val downloadsDataStore: DataStore<Preferences> by lazy {
+        PreferenceDataStoreFactory.createWithPath(
+            produceFile = { dropIfOversized("${paths.getApplicationDataDirPath()}/kiwi_downloads.preferences_pb".toPath()) }
+        )
+    }
+
     val windowStateDataStore: DataStore<Preferences> by lazy {
         PreferenceDataStoreFactory.createWithPath(
             produceFile = { "${paths.getApplicationDataDirPath()}/kiwi_window.preferences_pb".toPath() }
@@ -172,5 +182,6 @@ object DatabaseKeys {
     val LOCAL_PLAYLISTS_STATE_KEY = stringPreferencesKey("local_playlists_state")
     val LOCAL_SAVED_COLLECTIONS_STATE_KEY = stringPreferencesKey("local_saved_collections_state")
     val PODCASTS_STATE_KEY = stringPreferencesKey("podcasts_state")
+    val DOWNLOADS_STATE_KEY = stringPreferencesKey("downloads_state")
     val WINDOW_STATE_KEY = stringPreferencesKey("window_state")
 }

@@ -80,6 +80,9 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import androidx.navigationevent.NavigationEventInfo
+import androidx.navigationevent.compose.NavigationBackHandler
+import androidx.navigationevent.compose.rememberNavigationEventState
 import com.composeunstyled.Sheet
 import com.composeunstyled.SheetDetent
 import com.composeunstyled.UnstyledBottomSheet
@@ -510,6 +513,14 @@ internal fun CompactPlayerOverlay(
                 }
             }
         }
+
+        // Registered after content() so pressing Back while the expanded player is open
+        // collapses it to the mini-player instead of exiting the app or popping behind the sheet.
+        NavigationBackHandler(
+            state = rememberNavigationEventState(currentInfo = NavigationEventInfo.None),
+            isBackEnabled = expandedPlayerVisible,
+            onBackCompleted = { scope.launch { sheetState.animateTo(partialDetent) } }
+        )
 
         bottomBar(
             Modifier
