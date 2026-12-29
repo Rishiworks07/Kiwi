@@ -46,8 +46,12 @@ import io.ktor.utils.io.copyTo
 import io.ktor.utils.io.readAvailable
 import io.ktor.utils.io.writeFully
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -58,9 +62,76 @@ import okio.SYSTEM
 import okio.buffer
 import okio.use
 import org.koin.core.component.KoinComponent
+import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.TimeSource
+
+internal class StaleTrackException(val trackId: String) : Exception("Track $trackId is no longer active")
+
+internal fun isTrackRelevant(
+    trackId: String,
+    currentEntry: QueueEntry?,
+    queue: List<QueueEntry>
+): Boolean {
+    if (currentEntry == null || queue.isEmpty()) return true
+    if (currentEntry is QueueEntry.StreamingTrack && currentEntry.track.id == trackId) return true
+    var currentIndex = queue.indexOfFirst { it === currentEntry }
+    if (currentIndex < 0 && currentEntry is QueueEntry.StreamingTrack) {
+        currentIndex = queue.indexOfFirst { it is QueueEntry.StreamingTrack && it.track.id == currentEntry.track.id }
+    }
+    if (currentIndex >= 0 && queue.size > 1) {
+        val nextEntry = queue[(currentIndex + 1) % queue.size]
+        if (nextEntry is QueueEntry.StreamingTrack && nextEntry.track.id == trackId) return true
+    }
+    return false
+}
+
+internal suspend fun <T> resolveWithSkipGuard(
+    trackId: String,
+    currentQueueEntryFlow: kotlinx.coroutines.flow.StateFlow<QueueEntry?>,
+    queueFlow: kotlinx.coroutines.flow.StateFlow<List<QueueEntry>>,
+    skipSettleDelay: Duration,
+    isCached: suspend () -> Boolean,
+    forceRefresh: Boolean = false,
+    onStale: (String) -> Unit = {},
+    block: suspend () -> T
+): T {
+    fun relevant(): Boolean = isTrackRelevant(trackId, currentQueueEntryFlow.value, queueFlow.value)
+
+    if (!relevant()) {
+        onStale("skipping stale track $trackId (no longer current/next)")
+        throw StaleTrackException(trackId)
+    }
+    val needsDebounce = !forceRefresh && skipSettleDelay > Duration.ZERO && !isCached()
+    if (needsDebounce) {
+        delay(skipSettleDelay)
+        if (!relevant()) {
+            onStale("skipping stale track $trackId after $skipSettleDelay settle")
+            throw StaleTrackException(trackId)
+        }
+    }
+    return coroutineScope {
+        val staleSignal = CompletableDeferred<Unit>()
+        val work = async { block() }
+        val watcher = launch {
+            currentQueueEntryFlow.first { !relevant() }
+            staleSignal.complete(Unit)
+            work.cancel(CancellationException("Track $trackId is no longer current/next"))
+        }
+        try {
+            work.await()
+        } catch (e: CancellationException) {
+            if (staleSignal.isCompleted) {
+                onStale("cancelled in-flight resolve for stale track $trackId")
+                throw StaleTrackException(trackId)
+            }
+            throw e
+        } finally {
+            watcher.cancel()
+        }
+    }
+}
 
 internal class StreamProxy(
     private val httpClient: HttpClient,
@@ -69,11 +140,35 @@ internal class StreamProxy(
     private val audioPlayerQueue: AudioPlayerQueue,
     private val isCachingEnabled: () -> Boolean,
     private val activePort: () -> Int?,
-    private val scope: CoroutineScope): KoinComponent {
+    private val scope: CoroutineScope,
+    private val skipSettleDelay: Duration = DEFAULT_SKIP_SETTLE_DELAY): KoinComponent {
     val logger by injectLogger<StreamProxy>()
 
     companion object {
         private const val HOST = "127.0.0.1"
+        private val CLIENT_CLOSED_REQUEST = HttpStatusCode(499, "Client Closed Request")
+        internal val DEFAULT_SKIP_SETTLE_DELAY: Duration = 200.milliseconds
+    }
+
+    private fun isTrackRelevant(trackId: String): Boolean = isTrackRelevant(
+        trackId = trackId,
+        currentEntry = audioPlayerQueue.currentQueueEntryFlow.value,
+        queue = audioPlayerQueue.queueFlow.value
+    )
+
+    private suspend fun resolveRelevantStreamInfo(
+        trackId: String,
+        forceRefresh: Boolean = false
+    ): StreamInfo? = resolveWithSkipGuard(
+        trackId = trackId,
+        currentQueueEntryFlow = audioPlayerQueue.currentQueueEntryFlow,
+        queueFlow = audioPlayerQueue.queueFlow,
+        skipSettleDelay = skipSettleDelay,
+        isCached = { streamingUrlRepository.hasValidCachedStreamUrl(trackId) },
+        forceRefresh = forceRefresh,
+        onStale = { message -> logger.i { "[Req] $message" } }
+    ) {
+        streamingUrlRepository.resolveStreamInfo(trackId, forceRefresh = forceRefresh)
     }
 
     private val fileSystem = FileSystem.SYSTEM
@@ -133,9 +228,14 @@ internal class StreamProxy(
             if (!isFirstRequest && startsAtZero) {
                 logger.d { "Track $trackId is being cached, waiting for cache" }
                 var waited = 0
-                while (waited < 10) {
-                    delay(200.milliseconds)
+                while (waited < 5) {
+                    delay(150.milliseconds)
                     waited++
+                    if (!isTrackRelevant(trackId)) {
+                        logger.i { "[Req] aborting cache wait for stale track $trackId" }
+                        call.respond(CLIENT_CLOSED_REQUEST, "Track skipped")
+                        return
+                    }
                     val entry = cacheManager.findCachedEntry(trackId)
                     if (entry != null) {
                         val (filePath, e) = entry
@@ -169,7 +269,12 @@ internal class StreamProxy(
 
     private suspend fun doStreamFromUpstream(call: ApplicationCall, trackId: String, requestMethod: HttpMethod) {
         val resolveStart = TimeSource.Monotonic.markNow()
-        val streamInfo = streamingUrlRepository.resolveStreamInfo(trackId)
+        val streamInfo = try {
+            resolveRelevantStreamInfo(trackId)
+        } catch (_: StaleTrackException) {
+            call.respond(CLIENT_CLOSED_REQUEST, "Track skipped")
+            return
+        }
         logger.i {
             "[Req] resolved stream for $trackId in ${resolveStart.elapsedNow()}: " +
                 "protocol=${streamInfo?.protocol} codec=${streamInfo?.codec} container=${streamInfo?.container} " +
@@ -201,7 +306,12 @@ internal class StreamProxy(
             return
         }
 
-        val streamInfo = streamingUrlRepository.resolveStreamInfo(trackId)
+        val streamInfo = try {
+            resolveRelevantStreamInfo(trackId)
+        } catch (_: StaleTrackException) {
+            call.respond(CLIENT_CLOSED_REQUEST, "Track skipped")
+            return
+        }
         if (streamInfo == null) {
             logger.w { "Unable to resolve stream for track $trackId" }
             call.respond(HttpStatusCode.NotFound, "Unable to resolve stream for track $trackId")
@@ -379,7 +489,7 @@ internal class StreamProxy(
                             delay(retryAfterSec.coerceIn(1L, 5L).seconds)
                         }
                         val refreshedUrl =
-                            streamingUrlRepository.resolveStreamInfo(trackId, forceRefresh = true)?.url
+                            resolveRelevantStreamInfo(trackId, forceRefresh = true)?.url
                         if (!refreshedUrl.isNullOrBlank() && refreshedUrl != currentUrl) {
                             retryUrl = refreshedUrl
                             return@execute
@@ -391,6 +501,10 @@ internal class StreamProxy(
 
             if (failure != null) {
                 if (failure is CancellationException) throw failure
+                if (failure is StaleTrackException) {
+                    runCatching { call.respond(CLIENT_CLOSED_REQUEST, "Track skipped") }
+                    return
+                }
                 if (failure.isClientDisconnect()) {
                     // Expected (skips, seeks, crossfade tails): no stack trace.
                     logger.d { "[Req] player closed the connection while streaming track $trackId" }

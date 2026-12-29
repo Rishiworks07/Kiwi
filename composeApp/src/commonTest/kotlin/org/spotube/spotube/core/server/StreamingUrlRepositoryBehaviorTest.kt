@@ -632,4 +632,77 @@ class StreamingUrlRepositoryBehaviorTest {
 
         assertNull(h.repository.getCachedStreamUrlEntry("t1"))
     }
+
+    // ---------- cancellation & in-flight recovery ----------
+
+    @Test
+    fun `hasValidCachedStreamUrl reflects active plugin cache state`() = runTest {
+        val h = Harness()
+        val t = track("t1")
+        val pluginA = h.selectPlugin("pluginA")
+        pluginA.audioAPI.onGetStreamsByTrack = {
+            listOf(streamedSource("src1", listOf(stream("https://example.com/a.opus"))))
+        }
+
+        assertEquals(false, h.repository.hasValidCachedStreamUrl(t.id))
+        h.repository.resolveStreamInfo(t)
+        assertTrue(h.repository.hasValidCachedStreamUrl(t.id))
+
+        h.selectPlugin("pluginB")
+        assertEquals(false, h.repository.hasValidCachedStreamUrl(t.id))
+    }
+
+    @Test
+    fun `cancellation inside audioAPI is rethrown and not swallowed`() = runTest {
+        val h = Harness()
+        val t = track("t1")
+        val plugin = h.selectPlugin("pluginA")
+        plugin.audioAPI.onGetStreamsByTrack = {
+            throw kotlinx.coroutines.CancellationException("cancelled by caller")
+        }
+
+        var caughtCancellation = false
+        try {
+            h.repository.resolveStreamInfo(t)
+        } catch (_: kotlinx.coroutines.CancellationException) {
+            caughtCancellation = true
+        }
+        assertTrue(caughtCancellation)
+        assertNull(h.repository.getCachedStreamUrlEntry(t.id))
+    }
+
+    @Test
+    fun `second waiter retries cleanly when first in-flight owner is cancelled`() = runTest {
+        val h = Harness()
+        val t = track("t1")
+        val plugin = h.selectPlugin("pluginA")
+        val firstStarted = kotlinx.coroutines.CompletableDeferred<Unit>()
+        var attempts = 0
+        plugin.audioAPI.onGetStreamsByTrack = {
+            attempts++
+            if (attempts == 1) {
+                firstStarted.complete(Unit)
+                kotlinx.coroutines.awaitCancellation()
+            } else {
+                listOf(streamedSource("src1", listOf(stream("https://example.com/recovered.opus"))))
+            }
+        }
+
+        val firstJob = launch {
+            runCatching { h.repository.resolveStreamInfo(t) }
+        }
+        firstStarted.await()
+
+        var secondResult: StreamInfo? = null
+        val secondJob = launch {
+            secondResult = h.repository.resolveStreamInfo(t)
+        }
+        testScheduler.runCurrent()
+
+        firstJob.cancel()
+        secondJob.join()
+
+        assertEquals(2, attempts)
+        assertEquals("https://example.com/recovered.opus", secondResult?.url)
+    }
 }

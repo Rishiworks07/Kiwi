@@ -249,10 +249,10 @@ actual class AudioPlayer actual constructor(context: Any) : AudioPlayerInterface
 
     @OptIn(UnstableApi::class)
     private val httpDataSourceFactory = DefaultHttpDataSource.Factory()
-        .setConnectTimeoutMs(15_000)
+        .setConnectTimeoutMs(10_000)
         // Local stream proxy may resolve metadata/ISRC/NewPipe before returning headers;
         // Media3's 8 s default read timeout trips premature errors on slow networks.
-        .setReadTimeoutMs(35_000)
+        .setReadTimeoutMs(20_000)
         .setAllowCrossProtocolRedirects(true)
 
     @OptIn(UnstableApi::class)

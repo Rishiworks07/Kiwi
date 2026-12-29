@@ -22,8 +22,11 @@ import org.spotube.plugin_interfaces.plugin_apis.audio.StreamProtocol
 import co.touchlab.kermit.Logger
 import org.spotube.spotube.core.server.describeForLog
 import io.ktor.http.Url
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlin.coroutines.resume
+import kotlin.coroutines.resumeWithException
 import org.schabi.newpipe.extractor.ServiceList.YouTube
 import org.schabi.newpipe.extractor.services.youtube.linkHandler.YoutubeSearchQueryHandlerFactory
 import org.schabi.newpipe.extractor.stream.DeliveryMethod
@@ -35,8 +38,32 @@ private fun secondsToMs(seconds: Long): Long = if (seconds > 0) seconds * 1000 e
 actual class NewPipeService {
     private val logger = Logger.withTag("NewPipeService")
 
+    private suspend fun <T> runCancellableBlocking(block: () -> T): T = suspendCancellableCoroutine { cont ->
+        val token = CallCancellationToken()
+        cont.invokeOnCancellation { token.cancel() }
+        Dispatchers.IO.dispatch(cont.context) {
+            if (token.isCancelled || !cont.isActive) return@dispatch
+            try {
+                val result = NewPipeDownloader.withCancellationToken(token, block)
+                if (cont.isActive) {
+                    cont.resume(result)
+                }
+            } catch (e: CancellationException) {
+                if (cont.isActive) cont.resumeWithException(e)
+            } catch (e: Throwable) {
+                if (token.isCancelled) {
+                    if (cont.isActive) {
+                        cont.resumeWithException(CancellationException("NewPipe request cancelled", e))
+                    }
+                } else if (cont.isActive) {
+                    cont.resumeWithException(e)
+                }
+            }
+        }
+    }
+
     actual suspend fun searchVideos(query: String, kind: SearchKind): List<VideoSearchResult> {
-        return withContext(Dispatchers.IO) {
+        return runCancellableBlocking {
             val extractor = YouTube.getSearchExtractor(
                 query,
                 mutableListOf(
@@ -68,7 +95,7 @@ actual class NewPipeService {
     }
 
     actual suspend fun getVideoInfo(id: String): VideoInfo {
-        return withContext(Dispatchers.IO) {
+        return runCancellableBlocking {
             val extractor = YouTube.getStreamExtractor("https://www.youtube.com/watch?v=$id")
             extractor.fetchPage()
 

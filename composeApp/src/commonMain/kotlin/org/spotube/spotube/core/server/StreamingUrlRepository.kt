@@ -31,8 +31,11 @@ import org.spotube.spotube.core.zipline.PluginService
 import org.spotube.spotube.modules.settings.UserSettingsSource
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Deferred
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeoutOrNull
@@ -169,34 +172,47 @@ class StreamingUrlRepository(
                 return cached
             }
             val flightKey = "$trackId|${audioPlugin.pluginId}|${preferredFormat.codec}/${preferredFormat.container}|$preferredQuality"
-            val existing: Deferred<StreamInfo?>?
-            val mine: CompletableDeferred<StreamInfo?>?
-            inFlightMutex.withLock {
-                val running = inFlightResolutions[flightKey]
-                if (running != null) {
-                    existing = running
-                    mine = null
-                } else {
-                    val created = CompletableDeferred<StreamInfo?>()
-                    inFlightResolutions[flightKey] = created
-                    existing = null
-                    mine = created
+            while (true) {
+                val existing: Deferred<StreamInfo?>?
+                val mine: CompletableDeferred<StreamInfo?>?
+                inFlightMutex.withLock {
+                    val running = inFlightResolutions[flightKey]
+                    if (running != null) {
+                        existing = running
+                        mine = null
+                    } else {
+                        val created = CompletableDeferred<StreamInfo?>()
+                        inFlightResolutions[flightKey] = created
+                        existing = null
+                        mine = created
+                    }
                 }
-            }
-            if (existing != null) {
-                return existing.await()
-            }
-            return try {
-                val info = resolveStreamInfoUncached(
-                    track, audioPlugin, preferredFormat, preferredQuality, useUrlCache, forceRefresh = false, request = request
-                )
-                mine!!.complete(info)
-                info
-            } catch (e: Throwable) {
-                mine!!.completeExceptionally(e)
-                throw e
-            } finally {
-                inFlightMutex.withLock { inFlightResolutions.remove(flightKey) }
+                if (existing != null) {
+                    try {
+                        return existing.await()
+                    } catch (e: CancellationException) {
+                        // A different owner was cancelled (e.g. skip-away then skip-back);
+                        // retry cleanly if this caller is still active.
+                        if (!currentCoroutineContext().isActive) throw e
+                        continue
+                    }
+                }
+                return try {
+                    val info = resolveStreamInfoUncached(
+                        track, audioPlugin, preferredFormat, preferredQuality, useUrlCache, forceRefresh = false, request = request
+                    )
+                    mine!!.complete(info)
+                    info
+                } catch (e: Throwable) {
+                    mine!!.completeExceptionally(e)
+                    throw e
+                } finally {
+                    inFlightMutex.withLock {
+                        if (inFlightResolutions[flightKey] === mine) {
+                            inFlightResolutions.remove(flightKey)
+                        }
+                    }
+                }
             }
         }
         return resolveStreamInfoUncached(
@@ -244,6 +260,7 @@ class StreamingUrlRepository(
                         .firstOrNull()
                 }
             }.getOrElse { throwable ->
+                if (throwable is CancellationException) throw throwable
                 logger.w(throwable) { "Failed to resolve audio stream for track $trackId using matched source" }
                 null
             }
@@ -269,6 +286,7 @@ class StreamingUrlRepository(
                 audioAPI.getStreamsByTrack(track)
             }
         }.getOrElse { throwable ->
+            if (throwable is CancellationException) throw throwable
             logger.w(throwable) { "Failed to resolve audio stream for track $trackId" }
             return null
         }
@@ -302,6 +320,7 @@ class StreamingUrlRepository(
                 }
             }
         }.getOrElse { throwable ->
+            if (throwable is CancellationException) throw throwable
             logger.w(throwable) { "Failed to resolve audio stream for track $trackId" }
             return null
         }
@@ -442,6 +461,18 @@ class StreamingUrlRepository(
             alternativesCache.putBounded(trackId, CachedAlternatives(pluginId, sources), 64)
             logger.v { "Cached ${sources.size} alternative sources for track $trackId" }
         }
+    }
+
+    /** Returns true when a fresh playback URL is already cached for the active plugin and settings. */
+    suspend fun hasValidCachedStreamUrl(trackId: String): Boolean {
+        val audioPlugin = pluginManager.selectedAudioPlugin.value ?: return false
+        val settings = settingsRepository.userSettings.value
+        return getCachedStreamUrl(
+            trackId = trackId,
+            preferredFormat = settings.streamingMusicFormat,
+            preferredQuality = settings.streamingMusicQuality,
+            pluginId = audioPlugin.pluginId
+        ) != null
     }
 
     /** Returns stream details from the existing playback URL cache; never fetches them. */

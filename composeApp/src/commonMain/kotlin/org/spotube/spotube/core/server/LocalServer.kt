@@ -69,7 +69,7 @@ class LocalServer(
         // while connectTimeoutMillis and socketTimeoutMillis catch silent stalls.
         install(HttpTimeout) {
             connectTimeoutMillis = 10_000
-            socketTimeoutMillis = 25_000
+            socketTimeoutMillis = 15_000
             requestTimeoutMillis = Long.MAX_VALUE
         }
     }

@@ -27,6 +27,8 @@ import org.spotube.spotube.core.di.injectLogger
 import org.spotube.spotube.core.newpipe.NewPipeService
 import org.spotube.spotube.core.newpipe.SearchKind
 import org.spotube.spotube.core.newpipe.VideoSearchResult
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import org.koin.core.component.KoinComponent
 
 class RealNewPipeAudioAPI : AudioAPI, KoinComponent {
@@ -255,6 +257,7 @@ class RealNewPipeAudioAPI : AudioAPI, KoinComponent {
         // Results of the text searches in YouTube's relevance order, used if nothing scores well
         val textSearchResults = linkedMapOf<String, AudioSource.Basic>()
         for ((stage, request) in plan) {
+            currentCoroutineContext().ensureActive()
             if (sources.values.any { it.confidence >= confidentMatch }) break
             if (!searched.add(request)) continue
             val (query, kind) = request
@@ -309,7 +312,9 @@ class RealNewPipeAudioAPI : AudioAPI, KoinComponent {
         if (trimmed.isEmpty()) return emptyList()
         val results = linkedMapOf<String, AudioSource.Basic>()
         for (kind in listOf(SearchKind.SONGS, SearchKind.VIDEOS)) {
-            val found = runCatching { newPipeService.searchVideos(trimmed, kind) }.getOrDefault(emptyList())
+            val found = runCatching { newPipeService.searchVideos(trimmed, kind) }
+                .onFailure { if (it is kotlinx.coroutines.CancellationException) throw it }
+                .getOrDefault(emptyList())
             for (video in found) {
                 if (video.id in results) continue
                 results[video.id] = AudioSource.Basic(

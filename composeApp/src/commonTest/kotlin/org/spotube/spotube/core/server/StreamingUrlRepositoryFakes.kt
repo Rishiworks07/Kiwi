@@ -102,12 +102,17 @@ class FakeUserSettingsSource(initial: UserSettings = UserSettings()) : UserSetti
 class FakeStreamingAudioPlayerQueue : AudioPlayerQueue {
     private val _queueFlow = MutableStateFlow<List<QueueEntry>>(emptyList())
     override val queueFlow: StateFlow<List<QueueEntry>> = _queueFlow
-    override val currentQueueEntryFlow: StateFlow<QueueEntry?> = MutableStateFlow(null)
+    private val _currentQueueEntryFlow = MutableStateFlow<QueueEntry?>(null)
+    override val currentQueueEntryFlow: StateFlow<QueueEntry?> = _currentQueueEntryFlow
     override val currentCollectionEntryFlow: StateFlow<QueueCollectionEntry?> = MutableStateFlow(null)
     override val collectionHistoryFlow: StateFlow<List<QueueCollectionEntry>> = MutableStateFlow(emptyList())
 
     fun setQueue(entries: List<QueueEntry>) {
         _queueFlow.value = entries
+    }
+
+    fun setCurrent(entry: QueueEntry?) {
+        _currentQueueEntryFlow.value = entry
     }
 
     override suspend fun load(
