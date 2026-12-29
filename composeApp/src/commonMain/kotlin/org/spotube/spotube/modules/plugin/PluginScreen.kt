@@ -748,7 +748,7 @@ private fun PluginInfoDialog(
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis)
                         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            PluginPill(plugin.author, icon = Iconsax.User)
+                            PluginPill(plugin.displayAuthor, icon = Iconsax.User)
                             PluginPill(
                                 stringResource(Res.string.plugin_version_label, plugin.version),
                                 tint = AppTheme.colors.primary)

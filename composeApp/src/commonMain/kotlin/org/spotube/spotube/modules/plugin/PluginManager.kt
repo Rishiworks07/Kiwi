@@ -32,6 +32,7 @@ import org.spotube.spotube.core.zipline.permissions.PublicSuffixListRepository
 import io.ktor.client.request.get
 import io.ktor.client.statement.bodyAsChannel
 import io.ktor.utils.io.readRemaining
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -200,26 +201,7 @@ class PluginManager(
             } else {
                 try {
                     val res = Json.decodeFromString<PluginManagerStates.Data>(json)
-                    // Built-in plugins always come from the current app build, never from the
-                    // saved state: a saved copy can be from an older version and differ from
-                    // today's definition, so match by id and drop it, then add the current
-                    // built-ins. Saved user plugins are deduplicated by id too.
-                    val resolvedPlugins = BUILT_IN_PLUGINS +
-                        res.plugins.filterNot { it.isBuiltIn }.distinctBy { it.id }
-                    val resolvedPluginsById = resolvedPlugins.associateBy { it.id }
-                    // Drop selections for plugins that don't actually declare the ability
-                    // (e.g. a scrobble selection left over from a removed built-in plugin)
-                    // and always point selections at the resolved plugin entry.
-                    val selectedPlugins = res.selectedPlugins.ifEmpty { defaultSelectedPlugins }
-                        .mapNotNull { (ability, selected) ->
-                            val plugin = resolvedPluginsById[selected.id] ?: return@mapNotNull null
-                            if (ability in plugin.abilities) ability to plugin else null
-                        }
-                        .toMap()
-
-                    res.copy(
-                        plugins = resolvedPlugins,
-                        selectedPlugins = selectedPlugins)
+                    normalizePersistedPluginsState(res, defaultSelectedPlugins)
                 } catch (_: Exception) {
                     PluginManagerStates.Data(
                         BUILT_IN_PLUGINS,
@@ -248,18 +230,36 @@ class PluginManager(
                 val ziplineServices: MutableMap<PluginAbility, PluginService?> =
                     mutableMapOf()
                 val ziplineServicesByPluginID = mutableMapOf<String, PluginService>()
+                val failedPluginIds = mutableSetOf<String>()
                 try {
                     for (ability in PluginAbility.entries) {
                         val plugin = plugins[ability] ?: continue
 
-                        if (ziplineServicesByPluginID.containsKey(plugin.id)) {
+                        if (plugin.id in failedPluginIds) {
+                            continue
+                        } else if (ziplineServicesByPluginID.containsKey(plugin.id)) {
                             ziplineServices[ability] = ziplineServicesByPluginID[plugin.id]
                         } else {
                             logger.d { "ziplineServices: creating service for ${plugin.name} (${plugin.id})" }
                             val service = createService(plugin)
-                            ziplineServices[ability] = service
-                            ziplineServicesByPluginID[plugin.id] = service
-                            service.start()
+                            try {
+                                service.start()
+                                ziplineServices[ability] = service
+                                ziplineServicesByPluginID[plugin.id] = service
+                            } catch (e: CancellationException) {
+                                withContext(NonCancellable) {
+                                    runCatching { service.stop() }
+                                }
+                                throw e
+                            } catch (e: Throwable) {
+                                // Isolate startup failures so one broken plugin never stops healthy plugins
+                                // or leaves ziplineServices null (which breaks Home, playback, and Login UI).
+                                failedPluginIds += plugin.id
+                                logger.e(e) { "ziplineServices: failed to start ${plugin.name} (${plugin.id}) for $ability" }
+                                withContext(NonCancellable) {
+                                    runCatching { service.stop() }
+                                }
+                            }
                         }
                     }
                     emit(ziplineServices)
@@ -843,4 +843,35 @@ class PluginManager(
             else -> null
         }
     }
+}
+
+internal fun normalizePersistedPluginsState(
+    res: PluginManagerStates.Data,
+    defaultSelectedPlugins: Map<PluginAbility, PluginEntry> = BUILT_IN_PLUGINS
+        .flatMap { plugin -> plugin.abilities.map { it to plugin } }
+        .distinctBy { it.first }
+        .toMap(),
+): PluginManagerStates.Data {
+    // Built-in plugins always come from the current app build, never from the saved state:
+    // a saved copy can be from an older version (including legacy IDs from v6.4.0) and differ
+    // from today's definition, so drop every built-in match by id, then prepend the current
+    // built-ins. Saved user plugins are deduplicated by id too.
+    val resolvedPlugins = BUILT_IN_PLUGINS +
+        res.plugins.filterNot { it.isBuiltIn }.distinctBy { it.id }
+    val resolvedPluginsById = resolvedPlugins.associateBy { it.id }
+    // Drop selections for plugins that don't actually declare the ability (e.g. a scrobble
+    // selection left over from a removed built-in plugin), remap legacy built-in IDs back to
+    // the canonical entry, and always point selections at the resolved plugin entry.
+    val selectedPlugins = res.selectedPlugins.ifEmpty { defaultSelectedPlugins }
+        .mapNotNull { (ability, selected) ->
+            val canonicalId = resolveBuiltInPluginById(selected.id)?.id ?: selected.id
+            val plugin = resolvedPluginsById[canonicalId] ?: return@mapNotNull null
+            if (ability in plugin.abilities) ability to plugin else null
+        }
+        .toMap()
+
+    return res.copy(
+        plugins = resolvedPlugins,
+        selectedPlugins = selectedPlugins
+    )
 }

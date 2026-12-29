@@ -84,6 +84,7 @@ import org.spotube.spotube.core.ui.component.HeaderDisplayMode
 import org.spotube.spotube.modules.plugin.AbilitySelection
 import org.spotube.spotube.modules.plugin.PluginAbility
 import org.spotube.spotube.modules.plugin.PluginEntry
+import org.spotube.spotube.modules.plugin.displayAuthor
 import org.spotube.spotube.resources.iconsax.Iconsax
 import org.spotube.spotube.resources.iconsax.IconsaxArrowDown4
 import org.spotube.spotube.resources.iconsax.IconsaxDocumentText
@@ -139,8 +140,8 @@ internal fun PluginAbility.displayLabel(): String = when (this) {
 @Composable
 private fun PluginEntry.metadataLabel(): String = buildString {
     append(stringResource(Res.string.plugin_version_label, version))
-    if (author.isNotBlank()) {
-        append(" · ").append(author)
+    if (displayAuthor.isNotBlank()) {
+        append(" · ").append(displayAuthor)
     }
 }
 
