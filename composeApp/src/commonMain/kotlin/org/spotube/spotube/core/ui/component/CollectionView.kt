@@ -142,11 +142,12 @@ fun CollectionView(
                         imageResource = imageResource)
                 }
             } else {
-                {
-                    Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-                        KiwiWordmark()
-                    }
-                }
+                {}
+            },
+            centerOverlay = if (!isCollapsed) {
+                { KiwiWordmark() }
+            } else {
+                null
             },
             actions = if (isCollapsed && !isJamGuest) {
                 {

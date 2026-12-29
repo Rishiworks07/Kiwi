@@ -40,3 +40,9 @@ internal expect fun saveDownloadFile(
     filename: String,
     mimeType: String
 ): String
+
+/**
+ * Returns true if the downloaded audio file at [location] (filesystem path or Android `content://`
+ * URI) is still present and readable on this device.
+ */
+internal expect fun downloadedFileExists(location: String): Boolean

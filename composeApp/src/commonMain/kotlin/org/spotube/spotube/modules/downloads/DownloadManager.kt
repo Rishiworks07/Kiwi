@@ -17,6 +17,10 @@
 
 package org.spotube.spotube.modules.downloads
 
+import androidx.datastore.preferences.core.edit
+import org.spotube.spotube.core.audioplayer.QueueEntry
+import org.spotube.spotube.core.db.Database
+import org.spotube.spotube.core.db.DatabaseKeys
 import org.spotube.spotube.core.network.HttpClientFactory
 import co.touchlab.kermit.Logger
 import org.spotube.plugin_interfaces.plugin_apis.metadata.track.MetadataTrack
@@ -56,13 +60,17 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import kotlinx.io.readByteArray
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.Json
 import okio.FileSystem
 import okio.Path
 import okio.Path.Companion.toPath
@@ -85,7 +93,99 @@ data class DownloadItem(
     val totalBytes: Long = 0L,
     val downloadedBytes: Long = 0L,
     val errorMessage: String? = null,
-    val track: MetadataTrack? = null)
+    val track: MetadataTrack? = null,
+    val savedLocation: String? = null,
+    val durationMs: Long = 0L,
+    val artworkUrl: String? = null,
+    val trackId: String? = null,
+    val completedAtEpochMs: Long = 0L)
+
+@Serializable
+internal data class PersistedDownload(
+    val id: String,
+    val trackId: String? = null,
+    val title: String,
+    val artists: String,
+    val album: String? = null,
+    val durationMs: Long = 0L,
+    val artworkUrl: String? = null,
+    val savedLocation: String,
+    val totalBytes: Long = 0L,
+    val completedAtEpochMs: Long = 0L,
+)
+
+internal fun DownloadItem.toPersistedDownload(): PersistedDownload? {
+    val location = savedLocation?.takeIf { it.isNotBlank() } ?: return null
+    if (status != DownloadStatus.Completed) return null
+    return PersistedDownload(
+        id = id,
+        trackId = trackId ?: track?.id,
+        title = title,
+        artists = artists,
+        album = album,
+        durationMs = durationMs.takeIf { it > 0L } ?: track?.durationMs ?: 0L,
+        artworkUrl = artworkUrl ?: (track?.album?.thumbnails ?: track?.thumbnails)
+            ?.firstOrNull()?.url?.takeIf { it.isNotBlank() },
+        savedLocation = location,
+        totalBytes = totalBytes,
+        completedAtEpochMs = completedAtEpochMs,
+    )
+}
+
+internal fun PersistedDownload.toDownloadItem(): DownloadItem = DownloadItem(
+    id = id,
+    title = title,
+    artists = artists,
+    album = album,
+    status = DownloadStatus.Completed,
+    progress = 1f,
+    totalBytes = totalBytes,
+    downloadedBytes = totalBytes,
+    savedLocation = savedLocation,
+    durationMs = durationMs,
+    artworkUrl = artworkUrl,
+    trackId = trackId,
+    completedAtEpochMs = completedAtEpochMs,
+)
+
+internal fun DownloadItem.toQueueEntry(coverBytes: ByteArray? = null): QueueEntry.LocalTrack? {
+    val location = savedLocation?.takeIf { it.isNotBlank() } ?: return null
+    if (status != DownloadStatus.Completed) return null
+    val artistList = artists.split(",")
+        .map { it.trim() }
+        .filter { it.isNotEmpty() }
+    return QueueEntry.LocalTrack(
+        name = title,
+        artists = artistList,
+        duration = durationMs.takeIf { it > 0L } ?: track?.durationMs ?: 0L,
+        album = album,
+        coverBytes = coverBytes,
+        url = location,
+    )
+}
+
+internal fun mergePersistedDownloads(
+    existing: Map<String, DownloadItem>,
+    persisted: List<PersistedDownload>,
+): Map<String, DownloadItem> {
+    if (persisted.isEmpty()) return existing
+    val existingLocations = existing.values
+        .filter { it.status == DownloadStatus.Completed }
+        .mapNotNull { it.savedLocation?.takeIf(String::isNotBlank) }
+        .toHashSet()
+    val merged = existing.toMutableMap()
+    for (entry in persisted) {
+        if (entry.id in merged || entry.savedLocation in existingLocations) continue
+        merged[entry.id] = entry.toDownloadItem()
+        existingLocations += entry.savedLocation
+    }
+    return merged
+}
+
+internal fun deduplicateCompletedByLocation(items: Collection<DownloadItem>): List<PersistedDownload> =
+    items.mapNotNull { it.toPersistedDownload() }
+        .sortedByDescending { it.completedAtEpochMs }
+        .distinctBy { it.savedLocation }
 
 sealed interface DownloadStatus {
     data object Queued : DownloadStatus
@@ -116,7 +216,8 @@ class DownloadManager(
     private val paths: Paths,
     private val streamingUrlRepository: StreamingUrlRepository,
     private val httpClientFactory: HttpClientFactory,
-    private val localMediaLibraryCoordinator: LocalMediaLibraryCoordinator
+    private val localMediaLibraryCoordinator: LocalMediaLibraryCoordinator,
+    private val database: Database
 ) {
     companion object {
         const val MAX_CONCURRENT_DOWNLOADS = 4
@@ -128,9 +229,11 @@ class DownloadManager(
     private val enqueueSequence = AtomicLong(0L)
 
     private val logger = Logger.withTag("DownloadManager")
+    private val json = Json { ignoreUnknownKeys = true }
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val fileSystem = FileSystem.SYSTEM
     private val queueMutex = Mutex()
+    private val persistMutex = Mutex()
 
     private val httpClient = httpClientFactory.create {
         install(HttpTimeout) {
@@ -153,19 +256,83 @@ class DownloadManager(
 
     private val activeJobs = mutableMapOf<String, Job>()
 
+    init {
+        scope.launch { loadPersistedDownloads() }
+    }
+
+    private suspend fun loadPersistedDownloads() {
+        val raw = runCatching {
+            database.downloadsDataStore.data.first()[DatabaseKeys.DOWNLOADS_STATE_KEY]
+        }.getOrNull()
+        if (raw.isNullOrBlank()) return
+        val persisted = runCatching { json.decodeFromString<List<PersistedDownload>>(raw) }
+            .onFailure { logger.w(it) { "Failed to decode persisted downloads; starting fresh" } }
+            .getOrDefault(emptyList())
+        if (persisted.isEmpty()) return
+        val surviving = withContext(Dispatchers.Default) {
+            persisted.filter { downloadedFileExists(it.savedLocation) }
+        }
+        downloadsMap.update { current -> mergePersistedDownloads(current, surviving) }
+        if (surviving.size != persisted.size) {
+            persistCompletedDownloads()
+        }
+    }
+
+    suspend fun refreshAvailability() {
+        val snapshot = downloadsMap.value.values.filter {
+            it.status == DownloadStatus.Completed && !it.savedLocation.isNullOrBlank()
+        }
+        if (snapshot.isEmpty()) return
+        val missingIds = withContext(Dispatchers.Default) {
+            snapshot.filter { !downloadedFileExists(it.savedLocation.orEmpty()) }.map { it.id }.toSet()
+        }
+        if (missingIds.isEmpty()) return
+        downloadsMap.update { map -> map.filterKeys { it !in missingIds } }
+        persistCompletedDownloads()
+    }
+
+    fun coverBytesFor(savedLocation: String): ByteArray? {
+        if (savedLocation.isBlank()) return null
+        return localMediaLibraryCoordinator.cacheState.value.folders
+            .asSequence()
+            .flatMap { it.tracks.asSequence() }
+            .firstOrNull { it.path == savedLocation }
+            ?.coverBytes
+    }
+
+    private suspend fun persistCompletedDownloads() {
+        persistMutex.withLock {
+            val completed = deduplicateCompletedByLocation(downloadsMap.value.values)
+            runCatching {
+                database.downloadsDataStore.edit { prefs ->
+                    if (completed.isEmpty()) {
+                        prefs.remove(DatabaseKeys.DOWNLOADS_STATE_KEY)
+                    } else {
+                        prefs[DatabaseKeys.DOWNLOADS_STATE_KEY] = json.encodeToString(completed)
+                    }
+                }
+            }.onFailure { logger.w(it) { "Failed to persist completed downloads" } }
+        }
+    }
+
     @OptIn(ExperimentalAtomicApi::class)
     fun enqueue(track: MetadataTrack) {
         val timestamp = Clock.System.now().toEpochMilliseconds()
         val seq = enqueueSequence.addAndFetch(1L)
         val id = "${track.id}_${timestamp}_$seq"
         val artistNames = track.artists.joinToString(", ") { it.name }
+        val artworkUrl = (track.album?.thumbnails ?: track.thumbnails)
+            ?.firstOrNull()?.url?.takeIf { it.isNotBlank() }
 
         val item = DownloadItem(
             id = id,
             title = track.title,
             artists = artistNames,
             album = track.album?.title,
-            track = track)
+            track = track,
+            durationMs = track.durationMs,
+            artworkUrl = artworkUrl,
+            trackId = track.id)
 
         downloadsMap.update { it + (id to item) }
         val settings = settingsRepository.userSettings.value
@@ -208,14 +375,22 @@ class DownloadManager(
     }
 
     fun remove(id: String) {
-        cancel(id)
-        downloadsMap.update { it - id }
+        scope.launch {
+            queueMutex.withLock {
+                activeJobs.remove(id)?.cancel()
+            }
+            downloadsMap.update { it - id }
+            cleanupTempFiles(id)
+            persistCompletedDownloads()
+            processQueue()
+        }
     }
 
     fun clearCompleted() {
         downloadsMap.update { map ->
             map.filter { it.value.status != DownloadStatus.Completed }
         }
+        scope.launch { persistCompletedDownloads() }
     }
 
     private suspend fun processQueue() {
@@ -339,11 +514,28 @@ class DownloadManager(
             }
             logger.i { "[Download ${item.id}] completed '${item.title}' -> $savedLocation" }
 
+            val completedAt = Clock.System.now().toEpochMilliseconds()
+            val finalSize = writtenBytes ?: totalSize
             downloadsMap.update { map ->
-                map[item.id]?.let {
-                    map + (item.id to it.copy(status = DownloadStatus.Completed, progress = 1f))
-                } ?: map
+                val target = map[item.id] ?: return@update map
+                val withoutOlderSameLocation = map.filterNot { (existingId, existing) ->
+                    existingId != item.id &&
+                        existing.status == DownloadStatus.Completed &&
+                        existing.savedLocation == savedLocation
+                }
+                withoutOlderSameLocation + (item.id to target.copy(
+                    status = DownloadStatus.Completed,
+                    progress = 1f,
+                    savedLocation = savedLocation,
+                    totalBytes = finalSize,
+                    downloadedBytes = finalSize,
+                    durationMs = target.durationMs.takeIf { it > 0L } ?: track.durationMs,
+                    artworkUrl = target.artworkUrl ?: (track.album?.thumbnails ?: track.thumbnails)
+                        ?.firstOrNull()?.url?.takeIf { it.isNotBlank() },
+                    trackId = target.trackId ?: track.id,
+                    completedAtEpochMs = completedAt))
             }
+            persistCompletedDownloads()
         } catch (e: CancellationException) {
             logger.i { "[Download ${item.id}] cancelled" }
             downloadsMap.update { map ->

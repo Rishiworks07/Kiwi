@@ -5,6 +5,7 @@ package org.spotube.spotube.modules.downloads
 
 import org.spotube.spotube.core.ui.theming.appPanelBrush
 import org.spotube.millennium.composables.MillenniumStripedProgress
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -12,7 +13,6 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
@@ -23,6 +23,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -35,7 +36,9 @@ import org.spotube.spotube.modules.shell.LocalAppShellBottomInset
 import org.spotube.spotube.resources.iconsax.Iconsax
 import org.spotube.spotube.resources.iconsax.IconsaxDirectboxReceive
 import org.spotube.spotube.resources.iconsax.IconsaxCloseSquare
+import org.spotube.spotube.resources.iconsax.IconsaxPlay
 import org.spotube.spotube.resources.iconsax.IconsaxRefreshRight
+import org.spotube.spotube.resources.iconsax.IconsaxShuffle
 import org.spotube.spotube.resources.iconsax.IconsaxTrash
 import org.jetbrains.compose.resources.stringResource
 import org.koin.compose.viewmodel.koinViewModel
@@ -67,14 +70,17 @@ fun DownloadsScreen(
             topContent()
         }
         DownloadsContent(
-            state,
-            viewModel::cancel,
-            viewModel::retry,
-            viewModel::remove,
-            viewModel::clearCompleted,
-            Modifier.weight(1f)
+            state = state,
+            onCancel = viewModel::cancel,
+            onRetry = viewModel::retry,
+            onRemove = viewModel::remove,
+            onClearCompleted = viewModel::clearCompleted,
+            modifier = Modifier.weight(1f)
                 .then(if (headerInAppBar) Modifier.padding(horizontal = 12.dp) else Modifier),
-            showHeader = !headerInAppBar
+            showHeader = !headerInAppBar,
+            onPlay = viewModel::playTrack,
+            onPlayAll = { viewModel.playAll(shuffle = false) },
+            onShuffleAll = { viewModel.playAll(shuffle = true) },
         )
     }
 }
@@ -135,7 +141,10 @@ internal fun DownloadsContent(
     onRemove: (String) -> Unit,
     onClearCompleted: () -> Unit,
     modifier: Modifier = Modifier,
-    showHeader: Boolean = true
+    showHeader: Boolean = true,
+    onPlay: (String) -> Unit = {},
+    onPlayAll: () -> Unit = {},
+    onShuffleAll: () -> Unit = {},
 ) {
     val inset = LocalAppShellBottomInset.current
     Box(modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
@@ -151,25 +160,58 @@ internal fun DownloadsContent(
                 }
                 DownloadsToolbarActions(state, onClearCompleted)
             }
+            if (state.playableCount > 0) Row(
+                Modifier.fillMaxWidth().padding(bottom = 12.dp, top = if (showHeader) 0.dp else 12.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                MillenniumButton(
+                    onClick = onPlayAll,
+                    style = MillenniumButtonStyle.Primary,
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        AppIcon(Iconsax.IconsaxPlay, null, modifier = Modifier.size(16.dp))
+                        Text(stringResource(Res.string.downloads_play_all), maxLines = 1)
+                    }
+                }
+                MillenniumButton(
+                    onClick = onShuffleAll,
+                    style = MillenniumButtonStyle.Secondary,
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        AppIcon(Iconsax.IconsaxShuffle, null, modifier = Modifier.size(16.dp))
+                        Text(stringResource(Res.string.downloads_shuffle), maxLines = 1)
+                    }
+                }
+            }
             if (state.items.isEmpty()) MediaEmptyState(
-                Iconsax.IconsaxDirectboxReceive,
-                stringResource(Res.string.downloads_empty),
-                Modifier.padding(bottom = inset)
+                icon = Iconsax.IconsaxDirectboxReceive,
+                title = stringResource(Res.string.downloads_empty),
+                description = stringResource(Res.string.downloads_empty_subtitle),
+                modifier = Modifier.padding(bottom = inset)
             )
             else LazyColumn(
                 Modifier.weight(1f).fillMaxWidth(),
                 contentPadding = PaddingValues(
-                    top = if (showHeader) 0.dp else 16.dp,
+                    top = if (showHeader || state.playableCount > 0) 0.dp else 16.dp,
                     bottom = inset + 16.dp
                 ),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 items(state.items, key = { it.id }) { row ->
                     DownloadListRow(
-                        row,
-                        { onCancel(row.id) },
-                        { onRetry(row.id) },
-                        { onRemove(row.id) })
+                        item = row,
+                        onCancel = { onCancel(row.id) },
+                        onRetry = { onRetry(row.id) },
+                        onRemove = { onRemove(row.id) },
+                        onPlay = if (row.isPlayable) ({ onPlay(row.id) }) else null,
+                    )
                 }
             }
         }
@@ -181,17 +223,24 @@ internal fun DownloadListRow(
     item: DownloadRowUiState,
     onCancel: () -> Unit,
     onRetry: () -> Unit,
-    onRemove: () -> Unit
+    onRemove: () -> Unit,
+    onPlay: (() -> Unit)? = null,
 ) {
     val colors = MillenniumTheme.colors
+    val rowShape = RoundedCornerShape(8.dp)
     Row(
-        Modifier.fillMaxWidth().millenniumSurface(
-            background = appPanelBrush(),
-            shape = RoundedCornerShape(8.dp),
-            borderColor = colors.border,
-            borderWidth = 1.dp,
-            innerGlowColor = colors.highlight.copy(alpha = 0.2f)
-        ).padding(12.dp), verticalAlignment = Alignment.CenterVertically,
+        Modifier.fillMaxWidth()
+            .millenniumSurface(
+                background = appPanelBrush(),
+                shape = rowShape,
+                borderColor = colors.border,
+                borderWidth = 1.dp,
+                innerGlowColor = colors.highlight.copy(alpha = 0.2f)
+            )
+            .clip(rowShape)
+            .then(if (onPlay != null) Modifier.clickable(onClick = onPlay) else Modifier)
+            .padding(12.dp),
+        verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         MediaArtwork(item.artworkUrl, item.title, Modifier.size(52.dp))
@@ -217,7 +266,10 @@ internal fun DownloadListRow(
                     )
 
                     DownloadStatus.Queued -> stringResource(Res.string.downloads_status_queued)
-                    DownloadStatus.Completed -> stringResource(Res.string.downloads_status_completed)
+                    DownloadStatus.Completed -> stringResource(
+                        if (item.isPlayable) Res.string.downloads_status_offline
+                        else Res.string.downloads_status_completed
+                    )
                     DownloadStatus.Cancelled -> stringResource(Res.string.downloads_status_cancelled)
                     is DownloadStatus.Failed -> if (item.error != null) stringResource(
                         Res.string.downloads_status_failed_error,
@@ -237,6 +289,18 @@ internal fun DownloadListRow(
                 modifier = Modifier.fillMaxWidth(),
                 height = 6.dp
             )
+        }
+        if (onPlay != null) {
+            MillenniumIconButton(
+                onClick = onPlay,
+                modifier = Modifier.size(40.dp),
+                style = MillenniumIconButtonStyle.Primary
+            ) {
+                AppIcon(
+                    Iconsax.IconsaxPlay,
+                    stringResource(Res.string.downloads_action_play)
+                )
+            }
         }
         MillenniumIconButton(
             onClick = when (item.action) {

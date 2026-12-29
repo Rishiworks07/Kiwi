@@ -203,7 +203,7 @@ fun PodcastsScreen(
                             horizontalArrangement = Arrangement.spacedBy(12.dp),
                             contentPadding = PaddingValues(vertical = 4.dp),
                         ) {
-                            items(state.subscriptions, key = { "sub:${it.feedUrl}" }) { show ->
+                            items(state.subscriptions.distinctBy { it.feedUrl }, key = { "sub:${it.feedUrl}" }) { show ->
                                 PodcastShowCard(
                                     show = show,
                                     onClick = { viewModel.openShow(show) },
@@ -250,7 +250,7 @@ fun PodcastsScreen(
                             modifier = Modifier.padding(top = if (state.subscriptions.isNotEmpty()) 6.dp else 0.dp),
                         )
                     }
-                    items(state.results, key = { "res:${it.feedUrl}" }) { show ->
+                    items(state.results.distinctBy { it.feedUrl }, key = { "res:${it.feedUrl}" }) { show ->
                         PodcastResultRow(
                             show = show,
                             subscribed = show.feedUrl in subscribedUrls,

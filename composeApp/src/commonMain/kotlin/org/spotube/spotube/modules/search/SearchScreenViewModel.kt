@@ -114,14 +114,7 @@ data class SearchScreenState(
     val users: SearchPagedState<MetadataUser> = SearchPagedState(),
     val podcasts: SearchPagedState<PodcastShow> = SearchPagedState(),
     val podcastsLastQuery: String = "",
-    val subscribedPodcastUrls: Set<String> = emptySet()) {
-    val recentSearchSuggestions: List<String>
-        get() = if (query.isBlank()) {
-            recentSearches
-        } else {
-            recentSearches.filter { it.contains(query, ignoreCase = true) }
-        }
-}
+    val subscribedPodcastUrls: Set<String> = emptySet())
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class SearchScreenViewModel(
@@ -886,7 +879,7 @@ class SearchScreenViewModel(
             json.decodeFromString<List<String>>(raw)
                 .map { it.trim() }
                 .filter { it.isNotBlank() }
-                .distinct()
+                .distinctBy { it.lowercase() }
                 .take(RECENT_SEARCHES_LIMIT)
         }.getOrDefault(emptyList())
     }
