@@ -21,6 +21,9 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -44,6 +47,12 @@ import org.jetbrains.compose.resources.stringResource
 import org.koin.compose.viewmodel.koinViewModel
 import org.spotube.millennium.composables.MillenniumButton
 import org.spotube.millennium.composables.MillenniumButtonStyle
+import org.spotube.millennium.composables.MillenniumDialog
+import org.spotube.millennium.composables.MillenniumDialogBody
+import org.spotube.millennium.composables.MillenniumDialogClose
+import org.spotube.millennium.composables.MillenniumDialogFooter
+import org.spotube.millennium.composables.MillenniumDialogHeader
+import org.spotube.millennium.composables.MillenniumDialogTitle
 import org.spotube.spotube.core.ui.theming.AppIcon
 import org.spotube.millennium.composables.MillenniumIconButton
 import org.spotube.millennium.composables.MillenniumIconButtonStyle
@@ -59,13 +68,14 @@ fun DownloadsScreen(
     topContent: @Composable () -> Unit = {}
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
+    var pendingDelete by remember { mutableStateOf<DownloadRowUiState?>(null) }
     Column(modifier.fillMaxSize()) {
         if (headerInAppBar) {
             ApplicationMainBar(
                 backButton = false,
                 title = { DownloadsToolbarTitle() },
                 subtitle = { DownloadsToolbarSummary(state) },
-                actions = { DownloadsToolbarActions(state, viewModel::clearCompleted) }
+                actions = { DownloadsToolbarActions(state, viewModel::clearFailed) }
             )
             topContent()
         }
@@ -73,8 +83,15 @@ fun DownloadsScreen(
             state = state,
             onCancel = viewModel::cancel,
             onRetry = viewModel::retry,
-            onRemove = viewModel::remove,
-            onClearCompleted = viewModel::clearCompleted,
+            onRemove = { id ->
+                val target = state.items.firstOrNull { it.id == id }
+                if (target?.status == DownloadStatus.Completed) {
+                    pendingDelete = target
+                } else {
+                    viewModel.remove(id)
+                }
+            },
+            onClearFailed = viewModel::clearFailed,
             modifier = Modifier.weight(1f)
                 .then(if (headerInAppBar) Modifier.padding(horizontal = 12.dp) else Modifier),
             showHeader = !headerInAppBar,
@@ -82,6 +99,54 @@ fun DownloadsScreen(
             onPlayAll = { viewModel.playAll(shuffle = false) },
             onShuffleAll = { viewModel.playAll(shuffle = true) },
         )
+    }
+    pendingDelete?.let { target ->
+        DeleteDownloadDialog(
+            title = target.title,
+            onConfirm = {
+                pendingDelete = null
+                viewModel.remove(target.id)
+            },
+            onDismiss = { pendingDelete = null },
+        )
+    }
+}
+
+@Composable
+private fun DeleteDownloadDialog(
+    title: String,
+    onConfirm: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    MillenniumDialog(
+        visible = true,
+        onDismissRequest = onDismiss,
+    ) {
+        MillenniumDialogHeader {
+            MillenniumDialogTitle(text = stringResource(Res.string.downloads_delete_title))
+            MillenniumDialogClose(contentDescription = stringResource(Res.string.common_close_dialog))
+        }
+        MillenniumDialogBody(scrollable = false) {
+            Text(
+                text = stringResource(Res.string.downloads_delete_message, title),
+                style = AppTheme.typography.bodyMedium,
+                color = AppTheme.colors.onSurfaceVariant,
+            )
+        }
+        MillenniumDialogFooter {
+            MillenniumButton(
+                onClick = onDismiss,
+                style = MillenniumButtonStyle.Secondary,
+            ) {
+                Text(stringResource(Res.string.common_cancel))
+            }
+            MillenniumButton(
+                onClick = onConfirm,
+                style = MillenniumButtonStyle.Danger,
+            ) {
+                Text(stringResource(Res.string.downloads_delete_confirm))
+            }
+        }
     }
 }
 
@@ -107,12 +172,22 @@ internal fun DownloadsToolbarTitle() {
 @Composable
 internal fun DownloadsToolbarSummary(state: DownloadsUiState) {
     Column(Modifier.padding(start = 28.dp)) {
-        if (state.items.isNotEmpty()) Text(
-            stringResource(Res.string.downloads_summary, state.activeCount, state.completedCount),
-            style = AppTheme.typography.bodySmall, color = AppTheme.colors.onSurfaceVariant
-        )
-        // Always visible (empty list included), so users know where their files end up.
-        if (state.folder.isNotBlank()) Text(
+        when {
+            state.activeCount > 0 -> Text(
+                stringResource(Res.string.downloads_summary, state.activeCount, state.completedCount),
+                style = AppTheme.typography.bodySmall, color = AppTheme.colors.onSurfaceVariant
+            )
+            state.completedCount == 1 -> Text(
+                stringResource(Res.string.downloads_summary_offline_one),
+                style = AppTheme.typography.bodySmall, color = AppTheme.colors.onSurfaceVariant
+            )
+            state.completedCount > 1 -> Text(
+                stringResource(Res.string.downloads_summary_offline_many, state.completedCount),
+                style = AppTheme.typography.bodySmall, color = AppTheme.colors.onSurfaceVariant
+            )
+        }
+        // Only show the folder path while empty so the offline library header stays clean.
+        if (state.items.isEmpty() && state.folder.isNotBlank()) Text(
             stringResource(Res.string.downloads_saved_to, state.folder),
             style = AppTheme.typography.bodySmall, color = MillenniumTheme.colors.muted,
             maxLines = 2, overflow = TextOverflow.Ellipsis
@@ -121,13 +196,13 @@ internal fun DownloadsToolbarSummary(state: DownloadsUiState) {
 }
 
 @Composable
-internal fun DownloadsToolbarActions(state: DownloadsUiState, onClearCompleted: () -> Unit) {
-    if (state.canClearCompleted) MillenniumButton(
-        onClick = onClearCompleted,
+internal fun DownloadsToolbarActions(state: DownloadsUiState, onClearFailed: () -> Unit) {
+    if (state.canClearFailed) MillenniumButton(
+        onClick = onClearFailed,
         style = MillenniumButtonStyle.Secondary
     ) {
         Text(
-            stringResource(Res.string.downloads_clear_completed),
+            stringResource(Res.string.downloads_clear_failed),
             style = AppTheme.typography.labelMedium
         )
     }
@@ -139,7 +214,7 @@ internal fun DownloadsContent(
     onCancel: (String) -> Unit,
     onRetry: (String) -> Unit,
     onRemove: (String) -> Unit,
-    onClearCompleted: () -> Unit,
+    onClearFailed: () -> Unit,
     modifier: Modifier = Modifier,
     showHeader: Boolean = true,
     onPlay: (String) -> Unit = {},
@@ -158,7 +233,7 @@ internal fun DownloadsContent(
                     DownloadsToolbarTitle()
                     DownloadsToolbarSummary(state)
                 }
-                DownloadsToolbarActions(state, onClearCompleted)
+                DownloadsToolbarActions(state, onClearFailed)
             }
             if (state.playableCount > 0) Row(
                 Modifier.fillMaxWidth().padding(bottom = 12.dp, top = if (showHeader) 0.dp else 12.dp),
@@ -243,7 +318,7 @@ internal fun DownloadListRow(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        MediaArtwork(item.artworkUrl, item.title, Modifier.size(52.dp))
+        MediaArtwork(item.coverBytes ?: item.artworkUrl, item.title, Modifier.size(52.dp))
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Text(
                 item.title,

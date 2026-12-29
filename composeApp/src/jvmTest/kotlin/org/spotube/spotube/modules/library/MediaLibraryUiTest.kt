@@ -101,7 +101,8 @@ class MediaLibraryUiTest {
         val state = downloadsUiState(downloadItems)
         assertEquals(2, state.activeCount)
         assertEquals(1, state.completedCount)
-        assertTrue(state.canClearCompleted)
+        assertEquals(1, state.failedCount)
+        assertTrue(state.canClearFailed)
         // Sorted: Downloading -> Queued -> Failed -> Completed
         assertEquals(listOf("1", "4", "3", "2"), state.items.map { it.id })
         assertEquals(48, state.items[0].percent)
@@ -172,11 +173,12 @@ class MediaLibraryUiTest {
             val texts = nodes.flatMap { it.config.getOrNull(SemanticsProperties.Text).orEmpty() }
                 .map { it.text }
             assertEquals(1, texts.count { it == "Downloads" })
-            assertEquals(1, texts.count { it == "Clear completed" })
+            assertEquals(1, texts.count { it == "Clear failed" })
+            assertEquals(0, texts.count { it == "Clear completed" })
             val action = nodes.first {
                 it.config.getOrNull(SemanticsActions.OnClick) != null &&
                         it.config.getOrNull(SemanticsProperties.Text)
-                            ?.any { text -> text.text == "Clear completed" } == true
+                            ?.any { text -> text.text == "Clear failed" } == true
             }
             action.config[SemanticsActions.OnClick].action?.invoke()
             assertEquals(1, cleared)
@@ -236,7 +238,7 @@ class MediaLibraryUiTest {
                             onCancel = {},
                             onRetry = {},
                             onRemove = {},
-                            onClearCompleted = {},
+                            onClearFailed = {},
                             modifier = Modifier.padding(horizontal = 12.dp),
                             onPlay = { playedId = it },
                             onPlayAll = { playAllClicks++ },

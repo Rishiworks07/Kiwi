@@ -232,9 +232,15 @@
     <string name="local_album_subtitle">%1$s • %2$s</string>
 
     <!-- Downloads -->
-    <string name="downloads_summary">%1$d active • %2$d completed</string>
+    <string name="downloads_summary">%1$d active • %2$d offline</string>
+    <string name="downloads_summary_offline_one">1 offline song</string>
+    <string name="downloads_summary_offline_many">%1$d offline songs</string>
     <string name="downloads_saved_to">Saved to %1$s</string>
     <string name="downloads_clear_completed">Clear completed</string>
+    <string name="downloads_clear_failed">Clear failed</string>
+    <string name="downloads_delete_title">Delete download?</string>
+    <string name="downloads_delete_message">“%1$s” will be deleted from your device and won’t be available offline.</string>
+    <string name="downloads_delete_confirm">Delete</string>
     <string name="downloads_empty">No downloads yet</string>
     <string name="downloads_empty_subtitle">Songs you download in KIWI appear here ready to play offline.</string>
     <string name="downloads_play_all">Play all</string>

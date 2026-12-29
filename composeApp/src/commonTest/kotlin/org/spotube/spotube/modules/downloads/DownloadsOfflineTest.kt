@@ -1,7 +1,10 @@
 package org.spotube.spotube.modules.downloads
 
+import org.spotube.spotube.modules.library.local_tracks.media.LocalMediaFolder
+import org.spotube.spotube.modules.library.local_tracks.media.LocalMediaTrack
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -91,8 +94,90 @@ class DownloadsOfflineTest {
         assertEquals(2, state.completedCount)
         assertEquals(1, state.playableCount)
         assertEquals(1, state.activeCount)
+        assertEquals(0, state.failedCount)
+        assertFalse(state.canClearFailed)
         val playableRow = state.items.first { it.id == "1" }
         assertTrue(playableRow.isPlayable)
         assertEquals("https://img/a.jpg", playableRow.artworkUrl)
+    }
+
+    @Test
+    fun mergeDiscoveredDownloadsFindsKiwiFolderTracksAndSkipsDuplicatesOrDeleted() {
+        val kiwiFolder = "/storage/emulated/0/Download/KIWI"
+        val existingTrack = LocalMediaTrack(
+            path = "content://media/external/audio/1",
+            name = "Already Known",
+            artists = listOf("Artist A"),
+            durationMs = 180_000L,
+            browserPath = "$kiwiFolder/Artist A - Already Known.m4a",
+        )
+        val rediscoveredTrack = LocalMediaTrack(
+            path = "content://media/external/audio/2",
+            name = "Previously Cleared",
+            artists = listOf("Artist B"),
+            durationMs = 210_000L,
+            browserPath = "$kiwiFolder/Artist B - Previously Cleared.m4a",
+        )
+        val deletedTrack = LocalMediaTrack(
+            path = "content://media/external/audio/3",
+            name = "Deleted Song",
+            artists = listOf("Artist C"),
+            durationMs = 190_000L,
+            browserPath = "$kiwiFolder/Artist C - Deleted Song.m4a",
+        )
+        val otherLocalTrack = LocalMediaTrack(
+            path = "/storage/emulated/0/Music/Other.mp3",
+            name = "Other Local Song",
+            artists = listOf("Someone"),
+            durationMs = 200_000L,
+        )
+
+        val folders = listOf(
+            LocalMediaFolder(kiwiFolder, "KIWI", listOf(existingTrack, rediscoveredTrack, deletedTrack)),
+            LocalMediaFolder("/storage/emulated/0/Music", "Music", listOf(otherLocalTrack)),
+        )
+        val existing = mapOf(
+            "saved_1" to DownloadItem(
+                id = "saved_1",
+                title = "Already Known",
+                artists = "Artist A",
+                album = null,
+                status = DownloadStatus.Completed,
+                progress = 1f,
+                savedLocation = existingTrack.browserPath,
+            )
+        )
+
+        val merged = mergeDiscoveredDownloads(
+            existing = existing,
+            folders = folders,
+            downloadFolder = "$kiwiFolder/",
+            deletedPaths = setOf(deletedTrack.path),
+        )
+
+        assertEquals(setOf("saved_1", "disk:${rediscoveredTrack.path}"), merged.keys)
+        val added = assertNotNull(merged["disk:${rediscoveredTrack.path}"])
+        assertEquals("Previously Cleared", added.title)
+        assertEquals("Artist B", added.artists)
+        assertEquals(DownloadStatus.Completed, added.status)
+        assertEquals(rediscoveredTrack.path, added.savedLocation)
+    }
+
+    @Test
+    fun downloadsUiStateEnablesClearFailedOnlyForFailedOrCancelledItems() {
+        val onlyCompleted = downloadsUiState(
+            listOf(DownloadItem("1", "Song", "Artist", null, DownloadStatus.Completed, 1f, savedLocation = "/tmp/a.m4a"))
+        )
+        assertFalse(onlyCompleted.canClearFailed)
+
+        val withFailed = downloadsUiState(
+            listOf(
+                DownloadItem("1", "Song", "Artist", null, DownloadStatus.Completed, 1f, savedLocation = "/tmp/a.m4a"),
+                DownloadItem("2", "Bad", "Artist", null, DownloadStatus.Failed("network")),
+                DownloadItem("3", "Stopped", "Artist", null, DownloadStatus.Cancelled),
+            )
+        )
+        assertEquals(2, withFailed.failedCount)
+        assertTrue(withFailed.canClearFailed)
     }
 }

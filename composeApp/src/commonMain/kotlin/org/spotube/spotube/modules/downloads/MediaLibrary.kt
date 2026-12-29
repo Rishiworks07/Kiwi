@@ -46,3 +46,9 @@ internal expect fun saveDownloadFile(
  * URI) is still present and readable on this device.
  */
 internal expect fun downloadedFileExists(location: String): Boolean
+
+/**
+ * Deletes the downloaded audio file at [location] (filesystem path or Android `content://` URI).
+ * Returns true if the file was deleted or is already absent.
+ */
+internal expect fun deleteDownloadFile(location: String): Boolean
