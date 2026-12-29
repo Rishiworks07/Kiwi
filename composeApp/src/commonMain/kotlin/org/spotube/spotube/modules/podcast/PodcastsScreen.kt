@@ -204,7 +204,7 @@ fun PodcastsScreen(
                             contentPadding = PaddingValues(vertical = 4.dp),
                         ) {
                             items(state.subscriptions, key = { "sub:${it.feedUrl}" }) { show ->
-                                SubscribedPodcastCard(
+                                PodcastShowCard(
                                     show = show,
                                     onClick = { viewModel.openShow(show) },
                                 )
@@ -274,12 +274,13 @@ fun PodcastsScreen(
 }
 
 @Composable
-private fun SubscribedPodcastCard(
+internal fun PodcastShowCard(
     show: PodcastShow,
     onClick: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     Column(
-        modifier = Modifier
+        modifier = modifier
             .width(124.dp)
             .clip(RoundedCornerShape(14.dp))
             .clickable(onClick = onClick)
@@ -313,7 +314,7 @@ private fun SubscribedPodcastCard(
 }
 
 @Composable
-private fun PodcastResultRow(
+internal fun PodcastResultRow(
     show: PodcastShow,
     subscribed: Boolean,
     onClick: () -> Unit,

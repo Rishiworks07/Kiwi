@@ -44,6 +44,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
@@ -64,9 +65,16 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.composeunstyled.Text
@@ -82,6 +90,9 @@ import org.spotube.millennium.adaptive.WindowBreakpoints
 import org.spotube.millennium.composables.MillenniumAutocomplete
 import org.spotube.millennium.composables.MillenniumButton
 import org.spotube.millennium.composables.MillenniumButtonStyle
+import org.spotube.millennium.composables.MillenniumCard
+import org.spotube.millennium.composables.MillenniumIconButton
+import org.spotube.millennium.composables.MillenniumIconButtonStyle
 import org.spotube.spotube.core.ui.theming.AppIcon
 import org.spotube.millennium.composables.MillenniumListTile
 import org.spotube.millennium.composables.MillenniumMarqueeProgress
@@ -120,34 +131,50 @@ import org.spotube.spotube.modules.blacklist.BlacklistRepository
 import org.spotube.spotube.modules.downloads.DownloadsViewModel
 import org.spotube.spotube.modules.library.LibraryRepository
 import org.spotube.spotube.modules.library.playlist.AddToPlaylistPicker
+import org.spotube.spotube.modules.podcast.PodcastResultRow
+import org.spotube.spotube.modules.podcast.PodcastShow
+import org.spotube.spotube.modules.podcast.PodcastShowCard
+import org.spotube.spotube.modules.podcast.isSafeHttpUrl
 import org.spotube.spotube.modules.shell.LocalAppShellBottomInset
 import org.spotube.spotube.resources.iconsax.Iconsax
+import org.spotube.spotube.resources.iconsax.IconsaxCloseSquare
+import org.spotube.spotube.resources.iconsax.IconsaxHeadphone
 import org.spotube.spotube.resources.iconsax.IconsaxSearchBroken
 import org.spotube.spotube.resources.iconsax.IconsaxTrash
 import org.spotube.spotube.resources.iconsax.InconsaxClock
 import spotube.composeapp.generated.resources.Res
+import spotube.composeapp.generated.resources.common_retry
 import spotube.composeapp.generated.resources.library_tab_albums
 import spotube.composeapp.generated.resources.library_tab_artists
 import spotube.composeapp.generated.resources.library_tab_playlists
+import spotube.composeapp.generated.resources.podcasts_no_results
+import spotube.composeapp.generated.resources.podcasts_open_feed
+import spotube.composeapp.generated.resources.podcasts_search_placeholder
 import spotube.composeapp.generated.resources.search_clear_history
+import spotube.composeapp.generated.resources.search_clear_query
 import spotube.composeapp.generated.resources.search_loading_albums
 import spotube.composeapp.generated.resources.search_loading_artists
 import spotube.composeapp.generated.resources.search_loading_playlists
+import spotube.composeapp.generated.resources.search_loading_podcasts
 import spotube.composeapp.generated.resources.search_loading_tracks
 import spotube.composeapp.generated.resources.search_loading_users
+import spotube.composeapp.generated.resources.search_music_plugin_hint
 import spotube.composeapp.generated.resources.search_no_albums
 import spotube.composeapp.generated.resources.search_no_artists
 import spotube.composeapp.generated.resources.search_no_playlists
 import spotube.composeapp.generated.resources.search_no_results
 import spotube.composeapp.generated.resources.search_no_search_types
 import spotube.composeapp.generated.resources.search_no_users
-import spotube.composeapp.generated.resources.search_placeholder
+import spotube.composeapp.generated.resources.search_open_plugins
+import spotube.composeapp.generated.resources.search_placeholder_all
 import spotube.composeapp.generated.resources.search_results_title
 import spotube.composeapp.generated.resources.search_searching
+import spotube.composeapp.generated.resources.search_section_podcasts
 import spotube.composeapp.generated.resources.search_section_tracks
 import spotube.composeapp.generated.resources.search_section_users
 import spotube.composeapp.generated.resources.search_see_all
 import spotube.composeapp.generated.resources.search_start_typing
+import spotube.composeapp.generated.resources.search_start_typing_podcasts
 import spotube.composeapp.generated.resources.search_start_typing_tracks
 import spotube.composeapp.generated.resources.search_tab_all
 import spotube.composeapp.generated.resources.search_warm_antennas
@@ -176,7 +203,7 @@ fun SearchScreen(viewModel: SearchScreenViewModel = koinViewModel()) {
         .collectAsStateWithLifecycle(initialValue = false)
     val isJamGuest by jamRoomService.role.map { it == JamRole.Guest }
         .collectAsStateWithLifecycle(initialValue = false)
-    val selectedType = state.selectedSearchType
+    val selectedTab = state.selectedTab
     val scope = rememberCoroutineScope()
     val savedTrackIds by viewModel.savedTrackIds.collectAsStateWithLifecycle()
     var showAddToPlaylistPicker by remember { mutableStateOf(false) }
@@ -206,6 +233,22 @@ fun SearchScreen(viewModel: SearchScreenViewModel = koinViewModel()) {
     }
 
     val focusManager = LocalFocusManager.current
+    val keyboardController = LocalSoftwareKeyboardController.current
+
+    fun openPodcastShow(show: PodcastShow) {
+        navigationCommands.navigateTo(
+            Routes.PodcastShow(
+                feedUrl = show.feedUrl,
+                title = show.title,
+                artworkUrl = show.artworkUrl,
+                author = show.author,
+            )
+        )
+    }
+
+    fun openDirectPodcastFeed(feedUrl: String) {
+        navigationCommands.navigateTo(Routes.PodcastShow(feedUrl = feedUrl.trim()))
+    }
 
     fun playSingleTrack(track: MetadataTrack) {
         if (isJamGuest) return
@@ -315,6 +358,10 @@ fun SearchScreen(viewModel: SearchScreenViewModel = koinViewModel()) {
         remotePlaybackController.requestTracksPlayNext(tracks, searchResultsTitle)
     }
 
+    val searchPlaceholder = stringResource(
+        if (state.hasMetadataPlugin) Res.string.search_placeholder_all
+        else Res.string.podcasts_search_placeholder
+    )
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -324,10 +371,18 @@ fun SearchScreen(viewModel: SearchScreenViewModel = koinViewModel()) {
         if (!isExpanded) {
             SearchBar(
                 query = state.query,
+                placeholder = searchPlaceholder,
                 onQueryChange = viewModel::onQueryChange,
+                onClearQuery = viewModel::clearQuery,
+                onSubmit = {
+                    keyboardController?.hide()
+                    focusManager.clearFocus()
+                    viewModel.submitSearch()
+                },
                 recentSearchSuggestions = state.recentSearchSuggestions,
                 onRecentSearchClick = { search ->
                     viewModel.applyRecentSearch(search)
+                    keyboardController?.hide()
                     focusManager.clearFocus()
                 },
                 onClearAllRecentSearches = {
@@ -349,10 +404,18 @@ fun SearchScreen(viewModel: SearchScreenViewModel = koinViewModel()) {
                 if (isExpanded) {
                     SearchBar(
                         query = state.query,
+                        placeholder = searchPlaceholder,
                         onQueryChange = viewModel::onQueryChange,
+                        onClearQuery = viewModel::clearQuery,
+                        onSubmit = {
+                            keyboardController?.hide()
+                            focusManager.clearFocus()
+                            viewModel.submitSearch()
+                        },
                         recentSearchSuggestions = state.recentSearchSuggestions,
                         onRecentSearchClick = { search ->
                             viewModel.applyRecentSearch(search)
+                            keyboardController?.hide()
                             focusManager.clearFocus()
                         },
                         onClearAllRecentSearches = {
@@ -362,161 +425,148 @@ fun SearchScreen(viewModel: SearchScreenViewModel = koinViewModel()) {
                     )
                 }
 
-                if (state.supportedSearchTypes.isNotEmpty()) {
-                    SearchTabs(
-                        types = state.supportedSearchTypes,
-                        selectedType = selectedType,
-                        onTabSelected = viewModel::onTabSelected
-                    )
-                }
+                SearchTabs(
+                    tabs = state.tabs,
+                    selectedTab = selectedTab,
+                    onTabSelected = viewModel::onTabSelected
+                )
             }
 
             val searchTabStateHolder = rememberSaveableStateHolder()
-            when {
-                state.isLoadingSearchTypes -> {
-                    SearchLoadingIndicator(
-                        modifier = Modifier
-                            .fillMaxSize()
-                    )
-                }
-
-                selectedType == null -> {
-                    val loadError = state.tracks.error
-                    if (state.supportedSearchTypes.isEmpty() && loadError != null) {
-                        Box(
-                            modifier = Modifier.fillMaxSize(),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            ErrorDisplay(
-                                errorMessage = loadError,
-                                onRetry = viewModel::retryCurrentSearch
-                            )
-                        }
-                    } else {
-                        SearchMessage(
-                            message = stringResource(Res.string.search_no_search_types),
+            searchTabStateHolder.SaveableStateProvider(selectedTab) {
+                when (selectedTab) {
+                    SearchTab.ALL -> {
+                        SearchAllTab(
+                            query = state.query,
+                            tracks = state.tracks,
+                            albums = state.albums,
+                            artists = state.artists,
+                            playlists = state.playlists,
+                            users = state.users,
+                            podcasts = state.podcasts,
+                            supportedSearchTypes = state.supportedSearchTypes,
+                            onSeeAll = viewModel::onTabSelected,
+                            onRetry = viewModel::retryCurrentSearch,
+                            onTrackClick = ::playSingleTrack,
+                            onTrackOptionsAction = ::handleTrackOptionsAction,
+                            onTrackOptionsState = ::getTrackOptionsStateReactive,
+                            onBulkDownload = { tracks -> downloadsViewModel.downloadTracks(tracks) },
+                            onBulkAddToQueue = ::bulkAddToQueue,
+                            onBulkPlayNext = ::bulkPlayNext,
+                            onBulkAddToPlaylist = { tracks ->
+                                tracksToAddToPlaylist = tracks
+                                showAddToPlaylistPicker = true
+                            },
+                            onBulkAddToJam = ::bulkAddToJam,
+                            isInJam = jamActive,
+                            isJamGuest = isJamGuest,
+                            onArtistClick = { artist ->
+                                navigationCommands.navigateTo(Routes.Artist(artist.id))
+                            },
+                            onAlbumClick = { album ->
+                                navigationCommands.navigateTo(Routes.Album(album.id))
+                            },
+                            onPodcastClick = ::openPodcastShow,
+                            onArtistsOverflowClick = { track ->
+                                // No-op for now, could show a dialog with all artists
+                            },
                             modifier = Modifier
                                 .fillMaxSize()
                         )
                     }
-                }
 
-                else -> searchTabStateHolder.SaveableStateProvider(selectedType) {
-                    when (selectedType) {
-                        MetadataSupportedSearchType.ALL -> {
-                            SearchAllTab(
-                                query = state.query,
-                                tracks = state.tracks,
-                                albums = state.albums,
-                                artists = state.artists,
-                                playlists = state.playlists,
-                                users = state.users,
-                                supportedSearchTypes = state.supportedSearchTypes,
-                                onSeeAll = viewModel::onTabSelected,
-                                onRetry = viewModel::retryCurrentSearch,
-                                onTrackClick = ::playSingleTrack,
-                                onTrackOptionsAction = ::handleTrackOptionsAction,
-                                onTrackOptionsState = ::getTrackOptionsStateReactive,
-                                onBulkDownload = { tracks -> downloadsViewModel.downloadTracks(tracks) },
-                                onBulkAddToQueue = ::bulkAddToQueue,
-                                onBulkPlayNext = ::bulkPlayNext,
-                                onBulkAddToPlaylist = { tracks ->
-                                    tracksToAddToPlaylist = tracks
-                                    showAddToPlaylistPicker = true
-                                },
-                                onBulkAddToJam = ::bulkAddToJam,
-                                isInJam = jamActive,
-                                isJamGuest = isJamGuest,
-                                onArtistClick = { artist ->
-                                    navigationCommands.navigateTo(Routes.Artist(artist.id))
-                                },
-                                onAlbumClick = { album ->
-                                    navigationCommands.navigateTo(Routes.Album(album.id))
-                                },
-                                onArtistsOverflowClick = { track ->
-                                    // No-op for now, could show a dialog with all artists
-                                },
-                                modifier = Modifier
-                                    .fillMaxSize()
-                            )
-                        }
+                    SearchTab.TRACK -> {
+                        SearchTracksTab(
+                            query = state.query,
+                            tracks = state.tracks,
+                            onRetry = viewModel::retryCurrentSearch,
+                            onLoadNextPage = viewModel::loadNextTracks,
+                            onTrackClick = ::playSingleTrack,
+                            onTrackOptionsAction = ::handleTrackOptionsAction,
+                            onTrackOptionsState = ::getTrackOptionsStateReactive,
+                            onBulkDownload = { tracks -> downloadsViewModel.downloadTracks(tracks) },
+                            onBulkAddToQueue = ::bulkAddToQueue,
+                            onBulkPlayNext = ::bulkPlayNext,
+                            onBulkAddToPlaylist = { tracks ->
+                                tracksToAddToPlaylist = tracks
+                                showAddToPlaylistPicker = true
+                            },
+                            onBulkAddToJam = ::bulkAddToJam,
+                            isInJam = jamActive,
+                            isJamGuest = isJamGuest,
+                            onArtistClick = { artist ->
+                                navigationCommands.navigateTo(Routes.Artist(artist.id))
+                            },
+                            onAlbumClick = { album ->
+                                navigationCommands.navigateTo(Routes.Album(album.id))
+                            },
+                            onArtistsOverflowClick = { track ->
+                                // No-op for now, could show a dialog with all artists
+                            },
+                            modifier = Modifier
+                                .fillMaxSize()
+                        )
+                    }
 
-                        MetadataSupportedSearchType.TRACK -> {
-                            SearchTracksTab(
-                                query = state.query,
-                                tracks = state.tracks,
-                                onRetry = viewModel::retryCurrentSearch,
-                                onLoadNextPage = viewModel::loadNextTracks,
-                                onTrackClick = ::playSingleTrack,
-                                onTrackOptionsAction = ::handleTrackOptionsAction,
-                                onTrackOptionsState = ::getTrackOptionsStateReactive,
-                                onBulkDownload = { tracks -> downloadsViewModel.downloadTracks(tracks) },
-                                onBulkAddToQueue = ::bulkAddToQueue,
-                                onBulkPlayNext = ::bulkPlayNext,
-                                onBulkAddToPlaylist = { tracks ->
-                                    tracksToAddToPlaylist = tracks
-                                    showAddToPlaylistPicker = true
-                                },
-                                onBulkAddToJam = ::bulkAddToJam,
-                                isInJam = jamActive,
-                                isJamGuest = isJamGuest,
-                                onArtistClick = { artist ->
-                                    navigationCommands.navigateTo(Routes.Artist(artist.id))
-                                },
-                                onAlbumClick = { album ->
-                                    navigationCommands.navigateTo(Routes.Album(album.id))
-                                },
-                                onArtistsOverflowClick = { track ->
-                                    // No-op for now, could show a dialog with all artists
-                                },
-                                modifier = Modifier
-                                    .fillMaxSize()
-                            )
-                        }
+                    SearchTab.PODCAST -> {
+                        SearchPodcastsTab(
+                            query = state.query,
+                            podcasts = state.podcasts,
+                            subscribedUrls = state.subscribedPodcastUrls,
+                            hasMetadataPlugin = state.hasMetadataPlugin,
+                            metadataPluginError = state.metadataPluginError,
+                            isLoadingSearchTypes = state.isLoadingSearchTypes,
+                            onRetry = viewModel::retryCurrentSearch,
+                            onPodcastClick = ::openPodcastShow,
+                            onOpenFeed = ::openDirectPodcastFeed,
+                            onToggleSubscribe = viewModel::togglePodcastSubscription,
+                            onOpenPlugins = { navigationCommands.navigateTo(Routes.Plugins) },
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    }
 
-                        MetadataSupportedSearchType.PLAYLIST -> {
-                            SearchPlaylistsTab(
-                                query = state.query,
-                                playlists = state.playlists,
-                                onRetry = viewModel::retryCurrentSearch,
-                                onLoadNextPage = viewModel::loadNextPlaylists,
-                                modifier = Modifier
-                                    .fillMaxSize()
-                            )
-                        }
+                    SearchTab.PLAYLIST -> {
+                        SearchPlaylistsTab(
+                            query = state.query,
+                            playlists = state.playlists,
+                            onRetry = viewModel::retryCurrentSearch,
+                            onLoadNextPage = viewModel::loadNextPlaylists,
+                            modifier = Modifier
+                                .fillMaxSize()
+                        )
+                    }
 
-                        MetadataSupportedSearchType.ALBUM -> {
-                            SearchAlbumsTab(
-                                query = state.query,
-                                albums = state.albums,
-                                onRetry = viewModel::retryCurrentSearch,
-                                onLoadNextPage = viewModel::loadNextAlbums,
-                                modifier = Modifier
-                                    .fillMaxSize()
-                            )
-                        }
+                    SearchTab.ALBUM -> {
+                        SearchAlbumsTab(
+                            query = state.query,
+                            albums = state.albums,
+                            onRetry = viewModel::retryCurrentSearch,
+                            onLoadNextPage = viewModel::loadNextAlbums,
+                            modifier = Modifier
+                                .fillMaxSize()
+                        )
+                    }
 
-                        MetadataSupportedSearchType.ARTIST -> {
-                            SearchArtistsTab(
-                                query = state.query,
-                                artists = state.artists,
-                                onRetry = viewModel::retryCurrentSearch,
-                                onLoadNextPage = viewModel::loadNextArtists,
-                                modifier = Modifier
-                                    .fillMaxSize()
-                            )
-                        }
+                    SearchTab.ARTIST -> {
+                        SearchArtistsTab(
+                            query = state.query,
+                            artists = state.artists,
+                            onRetry = viewModel::retryCurrentSearch,
+                            onLoadNextPage = viewModel::loadNextArtists,
+                            modifier = Modifier
+                                .fillMaxSize()
+                        )
+                    }
 
-                        MetadataSupportedSearchType.USER -> {
-                            SearchUsersTab(
-                                query = state.query,
-                                users = state.users,
-                                onRetry = viewModel::retryCurrentSearch,
-                                onLoadNextPage = viewModel::loadNextUsers,
-                                modifier = Modifier
-                                    .fillMaxSize()
-                            )
-                        }
+                    SearchTab.USER -> {
+                        SearchUsersTab(
+                            query = state.query,
+                            users = state.users,
+                            onRetry = viewModel::retryCurrentSearch,
+                            onLoadNextPage = viewModel::loadNextUsers,
+                            modifier = Modifier
+                                .fillMaxSize()
+                        )
                     }
                 }
             }
@@ -540,77 +590,112 @@ fun SearchScreen(viewModel: SearchScreenViewModel = koinViewModel()) {
 @Composable
 private fun SearchBar(
     query: String,
+    placeholder: String,
     onQueryChange: (String) -> Unit,
+    onClearQuery: () -> Unit,
+    onSubmit: () -> Unit,
     recentSearchSuggestions: List<String>,
     onRecentSearchClick: (String) -> Unit,
     onClearAllRecentSearches: () -> Unit
 ) {
     val hasRecentSearchSuggestions = recentSearchSuggestions.isNotEmpty()
     val searchState = rememberTextFieldState(query)
+    var lastEmittedQuery by remember { mutableStateOf(query) }
 
     LaunchedEffect(searchState) {
-        snapshotFlow { searchState.text.toString() }.collect { onQueryChange(it) }
+        snapshotFlow { searchState.text.toString() }.collect { text ->
+            lastEmittedQuery = text
+            onQueryChange(text)
+        }
     }
     LaunchedEffect(query) {
-        if (searchState.text.toString() != query) {
+        // Only apply external/programmatic changes (clear, recent search); never echo back a
+        // lagged keystroke from snapshotFlow and overwrite newer characters the user typed.
+        if (query != lastEmittedQuery && searchState.text.toString() != query) {
+            lastEmittedQuery = query
             searchState.edit { replace(0, length, query) }
         }
     }
 
-    MillenniumAutocomplete(
-        state = searchState,
-        suggestions = recentSearchSuggestions,
-        onSuggestionSelected = onRecentSearchClick,
-        suggestionLabel = { it },
-        leadingContent = {
-            AppIcon(
-                imageVector = Iconsax.InconsaxClock,
-                contentDescription = null,
-                modifier = Modifier.size(16.dp),
-                tint = AppTheme.colors.onSurfaceVariant
-            )
-        },
-        placeholder = stringResource(Res.string.search_placeholder),
+    Row(
         modifier = Modifier
             .fillMaxWidth()
             .padding(horizontal = 16.dp)
             .padding(bottom = 8.dp),
-        menuHeader = if (hasRecentSearchSuggestions) {
-            {
-                MillenniumListTile(
-                    title = {
-                        MillenniumText(
-                            text = stringResource(Res.string.search_clear_history),
-                            color = AppTheme.colors.error,
-                            style = AppTheme.typography.bodyMedium
-                        )
-                    },
-                    leading = {
-                        AppIcon(
-                            imageVector = Iconsax.IconsaxTrash,
-                            contentDescription = null,
-                            modifier = Modifier.size(16.dp),
-                            tint = AppTheme.colors.error
-                        )
-                    },
-                    onClick = onClearAllRecentSearches,
-                    minimumHeight = 36.dp,
-                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
-                    leadingSpacing = 8.dp,
-                    shape = AppTheme.shapes.small
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        MillenniumAutocomplete(
+            state = searchState,
+            suggestions = recentSearchSuggestions,
+            onSuggestionSelected = onRecentSearchClick,
+            suggestionLabel = { it },
+            leadingContent = {
+                AppIcon(
+                    imageVector = Iconsax.InconsaxClock,
+                    contentDescription = null,
+                    modifier = Modifier.size(16.dp),
+                    tint = AppTheme.colors.onSurfaceVariant
                 )
+            },
+            placeholder = placeholder,
+            modifier = Modifier
+                .weight(1f)
+                .onPreviewKeyEvent { event ->
+                    if (event.type == KeyEventType.KeyDown &&
+                        (event.key == Key.Enter || event.key == Key.NumPadEnter)
+                    ) {
+                        onSubmit()
+                        true
+                    } else {
+                        false
+                    }
+                },
+            menuHeader = if (hasRecentSearchSuggestions) {
+                {
+                    MillenniumListTile(
+                        title = {
+                            MillenniumText(
+                                text = stringResource(Res.string.search_clear_history),
+                                color = AppTheme.colors.error,
+                                style = AppTheme.typography.bodyMedium
+                            )
+                        },
+                        leading = {
+                            AppIcon(
+                                imageVector = Iconsax.IconsaxTrash,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp),
+                                tint = AppTheme.colors.error
+                            )
+                        },
+                        onClick = onClearAllRecentSearches,
+                        minimumHeight = 36.dp,
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                        leadingSpacing = 8.dp,
+                        shape = AppTheme.shapes.small
+                    )
+                }
+            } else {
+                null
             }
-        } else {
-            null
+        )
+        if (query.isNotEmpty()) {
+            MillenniumIconButton(
+                icon = Iconsax.IconsaxCloseSquare,
+                contentDescription = stringResource(Res.string.search_clear_query),
+                onClick = onClearQuery,
+                style = MillenniumIconButtonStyle.Quiet,
+            )
         }
-    )
+    }
 }
 
 @Composable
 private fun SearchTabs(
-    types: List<MetadataSupportedSearchType>,
-    selectedType: MetadataSupportedSearchType?,
-    onTabSelected: (MetadataSupportedSearchType) -> Unit
+    tabs: List<SearchTab>,
+    selectedTab: SearchTab,
+    onTabSelected: (SearchTab) -> Unit
 ) {
     val listState = rememberLazyListState()
     LazyRow(
@@ -619,17 +704,17 @@ private fun SearchTabs(
         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp),
         horizontalArrangement = Arrangement.spacedBy(6.dp)
     ) {
-        items(types) { type ->
-            val isSelected = selectedType == type
+        items(tabs, key = { it.name }) { tab ->
+            val isSelected = selectedTab == tab
             MillenniumButton(
-                onClick = { onTabSelected(type) },
+                onClick = { onTabSelected(tab) },
                 style = if (isSelected) {
                     MillenniumButtonStyle.Primary
                 } else {
                     MillenniumButtonStyle.Secondary
                 }
             ) {
-                Text(type.tabTitle())
+                Text(tab.tabTitle())
             }
         }
     }
@@ -643,8 +728,9 @@ private fun SearchAllTab(
     artists: SearchPagedState<MetadataArtist.Basic>,
     playlists: SearchPagedState<MetadataPlaylist>,
     users: SearchPagedState<MetadataUser>,
+    podcasts: SearchPagedState<PodcastShow>,
     supportedSearchTypes: List<MetadataSupportedSearchType>,
-    onSeeAll: (MetadataSupportedSearchType) -> Unit,
+    onSeeAll: (SearchTab) -> Unit,
     onRetry: () -> Unit,
     onTrackClick: (MetadataTrack) -> Unit,
     onTrackOptionsAction: (MetadataTrack, TrackOptionsAction) -> Unit,
@@ -658,6 +744,7 @@ private fun SearchAllTab(
     isJamGuest: Boolean,
     onArtistClick: (MetadataArtist.Basic) -> Unit,
     onAlbumClick: (MetadataAlbum.Detailed) -> Unit,
+    onPodcastClick: (PodcastShow) -> Unit,
     onArtistsOverflowClick: (MetadataTrack) -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -668,17 +755,19 @@ private fun SearchAllTab(
 
     val hasAnyContent =
         tracks.items.isNotEmpty() || playlists.items.isNotEmpty() || albums.items.isNotEmpty() ||
-                artists.items.isNotEmpty() || users.items.isNotEmpty()
+            artists.items.isNotEmpty() || users.items.isNotEmpty() || podcasts.items.isNotEmpty()
 
     val hasAnyError = listOfNotNull(
         tracks.error,
         playlists.error,
         albums.error,
         artists.error,
-        users.error
+        users.error,
+        podcasts.error
     ).firstOrNull()
     val isLoadingAll =
-        tracks.isLoading || playlists.isLoading || albums.isLoading || artists.isLoading || users.isLoading
+        tracks.isLoading || playlists.isLoading || albums.isLoading || artists.isLoading ||
+            users.isLoading || podcasts.isLoading
 
     if (!hasAnyContent && !isLoadingAll && hasAnyError != null) {
         ErrorDisplay(
@@ -698,10 +787,92 @@ private fun SearchAllTab(
     val showTracks =
         MetadataSupportedSearchType.TRACK in supportedSearchTypes && tracks.items.isNotEmpty()
 
+    val secondarySections: @Composable () -> Unit = {
+        Column(
+            modifier = Modifier.padding(top = if (showTracks) 20.dp else 4.dp),
+            verticalArrangement = Arrangement.spacedBy(20.dp)
+        ) {
+            if (podcasts.items.isNotEmpty()) {
+                SearchHorizontalSection(
+                    title = stringResource(Res.string.search_section_podcasts),
+                    onSeeAll = { onSeeAll(SearchTab.PODCAST) }) {
+                    podcasts.items.forEach { show ->
+                        item(key = "pod:${show.feedUrl}") {
+                            PodcastShowCard(
+                                show = show,
+                                onClick = { onPodcastClick(show) },
+                            )
+                        }
+                    }
+                }
+            }
+
+            if (MetadataSupportedSearchType.PLAYLIST in supportedSearchTypes && playlists.items.isNotEmpty()) {
+                SearchHorizontalSection(
+                    title = stringResource(Res.string.library_tab_playlists),
+                    onSeeAll = { onSeeAll(SearchTab.PLAYLIST) }) {
+                    playlists.items.forEach { playlist ->
+                        item(key = playlist.id) { PlaylistCard(playlist = playlist) }
+                    }
+                }
+            }
+
+            if (MetadataSupportedSearchType.ALBUM in supportedSearchTypes && albums.items.isNotEmpty()) {
+                SearchHorizontalSection(
+                    title = stringResource(Res.string.library_tab_albums),
+                    onSeeAll = { onSeeAll(SearchTab.ALBUM) }) {
+                    albums.items.forEach { album ->
+                        item(key = album.id) { AlbumCard(album = album) }
+                    }
+                }
+            }
+
+            if (MetadataSupportedSearchType.ARTIST in supportedSearchTypes && artists.items.isNotEmpty()) {
+                SearchHorizontalSection(
+                    title = stringResource(Res.string.library_tab_artists),
+                    onSeeAll = { onSeeAll(SearchTab.ARTIST) }) {
+                    artists.items.forEach { artist ->
+                        item(key = artist.id) { ArtistCard(artist = artist) }
+                    }
+                }
+            }
+
+            if (MetadataSupportedSearchType.USER in supportedSearchTypes && users.items.isNotEmpty()) {
+                SearchHorizontalSection(
+                    title = stringResource(Res.string.search_section_users),
+                    onSeeAll = { onSeeAll(SearchTab.USER) }) {
+                    users.items.forEach { user ->
+                        item(key = user.id) { UserCard(user = user) }
+                    }
+                }
+            }
+        }
+    }
+
+    if (!showTracks) {
+        // Avoid rendering TrackList's empty card container when only podcasts or collections matched.
+        LazyColumn(
+            modifier = modifier,
+            contentPadding = PaddingValues(top = 12.dp, bottom = 16.dp + bottomInset),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            if (MetadataSupportedSearchType.TRACK in supportedSearchTypes) {
+                if (tracks.isLoading && tracks.items.isEmpty()) {
+                    item(key = "tracks_loading") { SearchLoadingIndicator() }
+                }
+                if (tracks.error != null && tracks.items.isEmpty()) {
+                    item(key = "tracks_error") { SearchMessageInline(tracks.error, isError = true) }
+                }
+            }
+            item(key = "secondary_sections") { secondarySections() }
+        }
+        return
+    }
+
     TrackList(
-        tracks = if (showTracks) tracks.items.take(20) else emptyList(),
-        isLoading = tracks.isLoading && showTracks,
-        error = if (showTracks) tracks.error else null,
+        tracks = tracks.items.take(20),
+        isLoading = tracks.isLoading,
+        error = tracks.error,
         hasMore = false,
         simplified = true,
         showEmptyMessage = false,
@@ -721,70 +892,176 @@ private fun SearchAllTab(
         onArtistsOverflowClick = onArtistsOverflowClick,
         contentPadding = PaddingValues(top = 12.dp, bottom = 16.dp + bottomInset),
         headerContent = {
-            if (showTracks) {
-                Text(
-                    text = stringResource(Res.string.search_section_tracks),
-                    style = AppTheme.typography.titleLarge,
-                    fontWeight = FontWeight.SemiBold,
-                    modifier = Modifier.padding(horizontal = 16.dp).padding(bottom = 12.dp)
+            Text(
+                text = stringResource(Res.string.search_section_tracks),
+                style = AppTheme.typography.titleLarge,
+                fontWeight = FontWeight.SemiBold,
+                modifier = Modifier.padding(horizontal = 16.dp).padding(bottom = 12.dp)
+            )
+        },
+        footerContent = secondarySections
+    )
+}
+
+@Composable
+private fun SearchPodcastsTab(
+    query: String,
+    podcasts: SearchPagedState<PodcastShow>,
+    subscribedUrls: Set<String>,
+    hasMetadataPlugin: Boolean,
+    metadataPluginError: String?,
+    isLoadingSearchTypes: Boolean,
+    onRetry: () -> Unit,
+    onPodcastClick: (PodcastShow) -> Unit,
+    onOpenFeed: (String) -> Unit,
+    onToggleSubscribe: (PodcastShow) -> Unit,
+    onOpenPlugins: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val trimmed = query.trim()
+    val bottomInset = LocalAppShellBottomInset.current
+    val isFeedUrl = isSafeHttpUrl(trimmed)
+
+    Column(modifier = modifier) {
+        if (!hasMetadataPlugin && !isLoadingSearchTypes) {
+            SearchMusicHintCard(
+                message = stringResource(Res.string.search_music_plugin_hint),
+                actionLabel = stringResource(Res.string.search_open_plugins),
+                onAction = onOpenPlugins,
+            )
+        } else if (hasMetadataPlugin && metadataPluginError != null) {
+            SearchMusicHintCard(
+                message = metadataPluginError,
+                actionLabel = stringResource(Res.string.common_retry),
+                onAction = onRetry,
+            )
+        }
+
+        when {
+            isFeedUrl -> {
+                Box(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp)
+                ) {
+                    MillenniumCard(
+                        modifier = Modifier.fillMaxWidth(),
+                        contentPadding = PaddingValues(14.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            AppIcon(
+                                Iconsax.IconsaxHeadphone,
+                                contentDescription = null,
+                                tint = AppTheme.colors.primary,
+                                modifier = Modifier.size(24.dp)
+                            )
+                            Text(
+                                text = trimmed,
+                                style = AppTheme.typography.bodyMedium,
+                                color = AppTheme.colors.onSurface,
+                                maxLines = 2,
+                                modifier = Modifier.weight(1f)
+                            )
+                            MillenniumButton(
+                                onClick = { onOpenFeed(trimmed) },
+                                minSize = DpSize(0.dp, 40.dp),
+                                padding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                                style = MillenniumButtonStyle.Primary
+                            ) {
+                                Text(stringResource(Res.string.podcasts_open_feed), maxLines = 1)
+                            }
+                        }
+                    }
+                }
+            }
+
+            trimmed.isBlank() -> {
+                SearchMessage(
+                    message = stringResource(Res.string.search_start_typing_podcasts),
+                    modifier = Modifier.weight(1f).fillMaxWidth().padding(bottom = bottomInset)
                 )
             }
-            if (MetadataSupportedSearchType.TRACK in supportedSearchTypes) {
-                if (tracks.isLoading && tracks.items.isEmpty()) {
-                    SearchLoadingIndicator()
-                }
-                if (tracks.error != null && tracks.items.isEmpty()) {
-                    SearchMessageInline(tracks.error, isError = true)
-                }
+
+            podcasts.isLoading && podcasts.items.isEmpty() -> {
+                SearchLoadingIndicator(
+                    message = stringResource(Res.string.search_loading_podcasts),
+                    modifier = Modifier.weight(1f).fillMaxWidth().padding(bottom = bottomInset)
+                )
             }
-        },
-        footerContent = {
-            Column(
-                modifier = Modifier.padding(top = 20.dp),
-                verticalArrangement = Arrangement.spacedBy(20.dp)
-            ) {
-                if (MetadataSupportedSearchType.PLAYLIST in supportedSearchTypes && playlists.items.isNotEmpty()) {
-                    SearchHorizontalSection(
-                        title = stringResource(Res.string.library_tab_playlists),
-                        onSeeAll = { onSeeAll(MetadataSupportedSearchType.PLAYLIST) }) {
-                        playlists.items.forEach { playlist ->
-                            item(key = playlist.id) { PlaylistCard(playlist = playlist) }
-                        }
-                    }
-                }
 
-                if (MetadataSupportedSearchType.ALBUM in supportedSearchTypes && albums.items.isNotEmpty()) {
-                    SearchHorizontalSection(
-                        title = stringResource(Res.string.library_tab_albums),
-                        onSeeAll = { onSeeAll(MetadataSupportedSearchType.ALBUM) }) {
-                        albums.items.forEach { album ->
-                            item(key = album.id) { AlbumCard(album = album) }
-                        }
-                    }
-                }
+            podcasts.error != null && podcasts.items.isEmpty() -> {
+                ErrorDisplay(
+                    errorMessage = podcasts.error,
+                    onRetry = onRetry,
+                    modifier = Modifier.weight(1f).fillMaxWidth().padding(bottom = bottomInset)
+                )
+            }
 
-                if (MetadataSupportedSearchType.ARTIST in supportedSearchTypes && artists.items.isNotEmpty()) {
-                    SearchHorizontalSection(
-                        title = stringResource(Res.string.library_tab_artists),
-                        onSeeAll = { onSeeAll(MetadataSupportedSearchType.ARTIST) }) {
-                        artists.items.forEach { artist ->
-                            item(key = artist.id) { ArtistCard(artist = artist) }
-                        }
-                    }
-                }
+            podcasts.items.isEmpty() && !podcasts.isLoading -> {
+                SearchMessage(
+                    message = stringResource(Res.string.podcasts_no_results, trimmed),
+                    modifier = Modifier.weight(1f).fillMaxWidth().padding(bottom = bottomInset)
+                )
+            }
 
-                if (MetadataSupportedSearchType.USER in supportedSearchTypes && users.items.isNotEmpty()) {
-                    SearchHorizontalSection(
-                        title = stringResource(Res.string.search_section_users),
-                        onSeeAll = { onSeeAll(MetadataSupportedSearchType.USER) }) {
-                        users.items.forEach { user ->
-                            item(key = user.id) { UserCard(user = user) }
-                        }
+            else -> {
+                LazyColumn(
+                    modifier = Modifier.weight(1f).fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                    contentPadding = PaddingValues(
+                        start = 16.dp,
+                        end = 16.dp,
+                        top = 8.dp,
+                        bottom = bottomInset + 16.dp
+                    )
+                ) {
+                    items(podcasts.items, key = { "pod:${it.feedUrl}" }) { show ->
+                        PodcastResultRow(
+                            show = show,
+                            subscribed = show.feedUrl in subscribedUrls,
+                            onClick = { onPodcastClick(show) },
+                            onToggleSubscribe = { onToggleSubscribe(show) },
+                        )
                     }
                 }
             }
         }
-    )
+    }
+}
+
+@Composable
+private fun SearchMusicHintCard(
+    message: String,
+    actionLabel: String,
+    onAction: () -> Unit,
+) {
+    MillenniumCard(
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
+        contentPadding = PaddingValues(12.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Text(
+                text = message,
+                style = AppTheme.typography.bodySmall,
+                color = AppTheme.colors.onSurfaceVariant,
+                modifier = Modifier.weight(1f)
+            )
+            MillenniumButton(
+                onClick = onAction,
+                style = MillenniumButtonStyle.Secondary,
+                minSize = DpSize(0.dp, 36.dp),
+                padding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+            ) {
+                Text(actionLabel, maxLines = 1)
+            }
+        }
+    }
 }
 
 @Composable
@@ -1247,11 +1524,12 @@ private fun SearchMessageInline(
 }
 
 @Composable
-private fun MetadataSupportedSearchType.tabTitle(): String = when (this) {
-    MetadataSupportedSearchType.ALL -> stringResource(Res.string.search_tab_all)
-    MetadataSupportedSearchType.TRACK -> stringResource(Res.string.search_section_tracks)
-    MetadataSupportedSearchType.PLAYLIST -> stringResource(Res.string.library_tab_playlists)
-    MetadataSupportedSearchType.ALBUM -> stringResource(Res.string.library_tab_albums)
-    MetadataSupportedSearchType.ARTIST -> stringResource(Res.string.library_tab_artists)
-    MetadataSupportedSearchType.USER -> stringResource(Res.string.search_section_users)
+private fun SearchTab.tabTitle(): String = when (this) {
+    SearchTab.ALL -> stringResource(Res.string.search_tab_all)
+    SearchTab.TRACK -> stringResource(Res.string.search_section_tracks)
+    SearchTab.PODCAST -> stringResource(Res.string.search_section_podcasts)
+    SearchTab.PLAYLIST -> stringResource(Res.string.library_tab_playlists)
+    SearchTab.ALBUM -> stringResource(Res.string.library_tab_albums)
+    SearchTab.ARTIST -> stringResource(Res.string.library_tab_artists)
+    SearchTab.USER -> stringResource(Res.string.search_section_users)
 }

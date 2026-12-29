@@ -1024,17 +1024,21 @@
 
     <!-- Search -->
     <string name="search_results_title">Search results</string>
+    <string name="search_placeholder_all">Search songs, podcasts, artists, albums...</string>
     <string name="search_tab_all">All</string>
     <string name="search_section_tracks">Tracks</string>
+    <string name="search_section_podcasts">Podcasts</string>
     <string name="search_section_users">Users</string>
     <string name="search_no_search_types">No search types available</string>
     <string name="search_start_typing">Start typing to search</string>
     <string name="search_start_typing_tracks">Start typing to search tracks</string>
+    <string name="search_start_typing_podcasts">Search podcasts by name or paste an RSS feed URL</string>
     <string name="search_no_results">No results found</string>
     <string name="common_no_results">No results</string>
     <string name="search_see_all">See all</string>
     <string name="search_searching">Searching</string>
     <string name="search_loading_tracks">Loading tracks...</string>
+    <string name="search_loading_podcasts">Searching podcasts...</string>
     <string name="search_loading_albums">Loading albums...</string>
     <string name="search_loading_artists">Loading artists...</string>
     <string name="search_loading_playlists">Loading playlists...</string>
@@ -1042,7 +1046,11 @@
     <string name="search_no_albums">No albums found</string>
     <string name="search_no_artists">No artists found</string>
     <string name="search_no_playlists">No playlists found</string>
+    <string name="search_no_podcasts">No podcasts found</string>
     <string name="search_no_users">No users found</string>
+    <string name="search_clear_query">Clear search</string>
+    <string name="search_music_plugin_hint">Select a metadata plugin to search songs, albums and artists alongside podcasts.</string>
+    <string name="search_open_plugins">Manage plugins</string>
     <string name="search_warm_crates">Digging through the crates...</string>
     <string name="search_warm_cosmos">Searching the cosmos...</string>
     <string name="search_warm_speakers">Warming up the speakers...</string>
