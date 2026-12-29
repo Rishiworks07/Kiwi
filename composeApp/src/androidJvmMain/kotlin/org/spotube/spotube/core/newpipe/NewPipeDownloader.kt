@@ -27,8 +27,10 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
+import okhttp3.Call
 import okhttp3.Cookie
 import okhttp3.CookieJar
+import okhttp3.Dispatcher
 import okhttp3.HttpUrl
 import okhttp3.OkHttpClient
 import okhttp3.RequestBody.Companion.toRequestBody
@@ -37,16 +39,71 @@ import org.schabi.newpipe.extractor.NewPipe
 import org.schabi.newpipe.extractor.downloader.Downloader
 import org.schabi.newpipe.extractor.downloader.Request
 import org.schabi.newpipe.extractor.downloader.Response
+import java.io.IOException
 import java.util.concurrent.TimeUnit
+
+/**
+ * Tracks synchronous OkHttp [Call]s issued inside a NewPipe extractor invocation so coroutine
+ * cancellation can immediately abort in-flight requests instead of leaving sockets blocked.
+ */
+class CallCancellationToken {
+    private val lock = Any()
+    private val activeCalls = mutableSetOf<Call>()
+
+    @Volatile
+    var isCancelled: Boolean = false
+        private set
+
+    fun register(call: Call) {
+        val shouldCancel = synchronized(lock) {
+            if (isCancelled) {
+                true
+            } else {
+                activeCalls.add(call)
+                false
+            }
+        }
+        if (shouldCancel) {
+            call.cancel()
+        }
+    }
+
+    fun unregister(call: Call) {
+        synchronized(lock) {
+            activeCalls.remove(call)
+        }
+    }
+
+    fun cancel() {
+        val toCancel = synchronized(lock) {
+            if (isCancelled) return
+            isCancelled = true
+            activeCalls.toList().also { activeCalls.clear() }
+        }
+        toCancel.forEach { it.cancel() }
+    }
+}
 
 class NewPipeDownloader(private val cookieJar: PersistentCookieJar) : Downloader() {
     private val client: OkHttpClient = OkHttpClient.Builder()
-        .readTimeout(30, TimeUnit.SECONDS)
-        .connectTimeout(30, TimeUnit.SECONDS)
+        .connectTimeout(10, TimeUnit.SECONDS)
+        .readTimeout(15, TimeUnit.SECONDS)
+        .callTimeout(20, TimeUnit.SECONDS)
+        .dispatcher(
+            Dispatcher().apply {
+                maxRequests = 32
+                maxRequestsPerHost = 12
+            }
+        )
         .cookieJar(cookieJar)
         .build()
 
     override fun execute(request: Request): Response {
+        val token = activeToken.get()
+        if (token?.isCancelled == true) {
+            throw IOException("NewPipe request cancelled")
+        }
+
         val httpMethod = request.httpMethod()
         val url = request.url()
         val headers = request.headers()
@@ -67,21 +124,53 @@ class NewPipeDownloader(private val cookieJar: PersistentCookieJar) : Downloader
             )
         }
 
-        val response = client.newCall(requestBuilder.build()).execute()
-        val responseBody = response.body.string()
-        val latestUrl = response.request.url.toString()
+        val call = client.newCall(requestBuilder.build())
+        token?.register(call)
+        if (token?.isCancelled == true) {
+            token.unregister(call)
+            call.cancel()
+            throw IOException("NewPipe request cancelled")
+        }
 
-        return Response(
-            response.code,
-            response.message,
-            response.headers.toMultimap(),
-            responseBody,
-            latestUrl
-        )
+        return try {
+            call.execute().use { response ->
+                val responseBody = response.body.string()
+                val latestUrl = response.request.url.toString()
+
+                Response(
+                    response.code,
+                    response.message,
+                    response.headers.toMultimap(),
+                    responseBody,
+                    latestUrl
+                )
+            }
+        } finally {
+            token?.unregister(call)
+        }
     }
 
     companion object {
         private var instance: NewPipeDownloader? = null
+        private val activeToken = ThreadLocal<CallCancellationToken?>()
+
+        /**
+         * Runs [block] with [token] bound to the current thread so any synchronous [execute]
+         * calls made by NewPipe on that thread can be cancelled immediately.
+         */
+        fun <T> withCancellationToken(token: CallCancellationToken, block: () -> T): T {
+            val previous = activeToken.get()
+            activeToken.set(token)
+            return try {
+                block()
+            } finally {
+                if (previous == null) {
+                    activeToken.remove()
+                } else {
+                    activeToken.set(previous)
+                }
+            }
+        }
 
             /**
          * Safe to call on every Activity creation: the process (and so this singleton) outlives
