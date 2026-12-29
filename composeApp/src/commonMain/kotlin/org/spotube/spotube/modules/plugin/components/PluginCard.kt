@@ -63,6 +63,7 @@ import org.spotube.spotube.resources.iconsax.IconsaxUserRemove
 import spotube.composeapp.generated.resources.plugin_action_more
 import org.spotube.spotube.core.ui.theming.AppTheme
 import org.spotube.spotube.modules.plugin.PluginListItem
+import org.spotube.spotube.modules.plugin.displayAuthor
 import org.spotube.spotube.resources.iconsax.Iconsax
 import org.spotube.spotube.resources.iconsax.IconsaxBox
 import org.spotube.spotube.resources.iconsax.IconsaxTrash
@@ -176,9 +177,9 @@ private fun PluginRowMeta(item: PluginListItem) {
                     maxLines = 1)
             }
         }
-        if (plugin.author.isNotBlank()) {
+        if (plugin.displayAuthor.isNotBlank()) {
             Text(
-                "· ${plugin.author}",
+                "· ${plugin.displayAuthor}",
                 modifier = Modifier.weight(1f, fill = false),
                 style = AppTheme.typography.labelMedium,
                 color = AppTheme.colors.onSurfaceVariant,

@@ -58,13 +58,13 @@ class BuiltInPluginService(
     }
 
     override suspend fun start() {
-        when (pluginInfo) {
-            NEWPIPE_YOUTUBE_BUILT_IN_PLUGIN -> {
+        when (pluginInfo.id) {
+            NEWPIPE_YOUTUBE_BUILT_IN_PLUGIN.id -> {
                 servicesRegistry[CoreAPI::class] = RealCoreAPI()
                 servicesRegistry[AudioAPI::class] = RealNewPipeAudioAPI()
             }
 
-            LRCLIB_BUILT_IN_PLUGIN -> {
+            LRCLIB_BUILT_IN_PLUGIN.id -> {
                 servicesRegistry[CoreAPI::class] = RealCoreAPI()
                 servicesRegistry[LyricsAPI::class] = RealLRCLibLyricsAPI()
             }
