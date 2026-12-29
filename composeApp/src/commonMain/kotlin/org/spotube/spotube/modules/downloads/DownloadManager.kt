@@ -25,7 +25,10 @@ import org.spotube.spotube.core.network.HttpClientFactory
 import co.touchlab.kermit.Logger
 import org.spotube.plugin_interfaces.plugin_apis.metadata.track.MetadataTrack
 import org.spotube.spotube.core.paths.Paths
+import kotlinx.coroutines.flow.combine
+import org.spotube.spotube.modules.library.local_tracks.media.LocalMediaFolder
 import org.spotube.spotube.modules.library.local_tracks.media.LocalMediaLibraryCoordinator
+import org.spotube.spotube.modules.library.local_tracks.media.LocalMediaTrack
 import org.spotube.spotube.modules.library.local_tracks.media.LocalTrackTags
 import org.spotube.spotube.modules.library.local_tracks.media.saveDownloadedTrackTags
 import io.github.vinceglb.filekit.PlatformFile
@@ -187,6 +190,73 @@ internal fun deduplicateCompletedByLocation(items: Collection<DownloadItem>): Li
         .sortedByDescending { it.completedAtEpochMs }
         .distinctBy { it.savedLocation }
 
+private fun String.normalizePathForCompare(): String = replace('\\', '/').trimEnd('/')
+
+private fun trackBelongsToDownloadFolder(
+    folder: LocalMediaFolder,
+    track: LocalMediaTrack,
+    normalizedDownloadFolder: String
+): Boolean {
+    if (normalizedDownloadFolder.startsWith("content:")) {
+        return folder.path == normalizedDownloadFolder
+    }
+    val folderPath = folder.path.normalizePathForCompare()
+    if (folderPath.equals(normalizedDownloadFolder, ignoreCase = true) ||
+        folderPath.startsWith("$normalizedDownloadFolder/", ignoreCase = true)
+    ) {
+        return true
+    }
+    val fileCandidates = listOfNotNull(track.browserPath, track.path)
+    return fileCandidates.any { raw ->
+        raw.normalizePathForCompare().startsWith("$normalizedDownloadFolder/", ignoreCase = true)
+    }
+}
+
+/**
+ * Surfaces audio files already sitting in KIWI's download folder (e.g. from earlier versions or
+ * previously cleared rows) directly in Library → Downloads without duplicating persisted items.
+ */
+internal fun mergeDiscoveredDownloads(
+    existing: Map<String, DownloadItem>,
+    folders: List<LocalMediaFolder>,
+    downloadFolder: String,
+    deletedPaths: Set<String> = emptySet(),
+): Map<String, DownloadItem> {
+    val normalizedFolder = downloadFolder.normalizePathForCompare()
+    if (normalizedFolder.isBlank() || folders.isEmpty()) return existing
+
+    val knownPaths = existing.values
+        .filter { it.status == DownloadStatus.Completed }
+        .mapNotNull { it.savedLocation?.normalizePathForCompare()?.takeIf(String::isNotBlank) }
+        .toHashSet()
+    val normalizedDeleted = deletedPaths.mapTo(hashSetOf()) { it.normalizePathForCompare() }
+
+    var merged: MutableMap<String, DownloadItem>? = null
+    for (folder in folders) {
+        for (track in folder.tracks) {
+            if (!trackBelongsToDownloadFolder(folder, track, normalizedFolder)) continue
+            val refs = track.referencePaths.map { it.normalizePathForCompare() }
+            if (refs.any { it in knownPaths || it in normalizedDeleted }) continue
+
+            val id = "disk:${track.path}"
+            if (id in existing) continue
+            val target = merged ?: existing.toMutableMap().also { merged = it }
+            target[id] = DownloadItem(
+                id = id,
+                title = track.name,
+                artists = track.artists.joinToString(", "),
+                album = track.album,
+                status = DownloadStatus.Completed,
+                progress = 1f,
+                savedLocation = track.path,
+                durationMs = track.durationMs,
+            )
+            knownPaths.addAll(refs)
+        }
+    }
+    return merged ?: existing
+}
+
 sealed interface DownloadStatus {
     data object Queued : DownloadStatus
     data object Downloading : DownloadStatus
@@ -244,6 +314,7 @@ class DownloadManager(
     }
 
     private val downloadsMap = MutableStateFlow<Map<String, DownloadItem>>(emptyMap())
+    private val deletedPaths = MutableStateFlow<Set<String>>(emptySet())
 
     val downloadsFlow: StateFlow<List<DownloadItem>> = downloadsMap
         .map { map -> map.values.toList() }
@@ -257,7 +328,23 @@ class DownloadManager(
     private val activeJobs = mutableMapOf<String, Job>()
 
     init {
-        scope.launch { loadPersistedDownloads() }
+        scope.launch {
+            loadPersistedDownloads()
+            combine(localMediaLibraryCoordinator.cacheState, downloadFolder) { cache, folder ->
+                cache.folders to folder
+            }.collect { (folders, folder) ->
+                val deleted = deletedPaths.value
+                var added = false
+                downloadsMap.update { current ->
+                    val next = mergeDiscoveredDownloads(current, folders, folder, deleted)
+                    added = next.size != current.size
+                    next
+                }
+                if (added) {
+                    persistCompletedDownloads()
+                }
+            }
+        }
     }
 
     private suspend fun loadPersistedDownloads() {
@@ -293,10 +380,14 @@ class DownloadManager(
 
     fun coverBytesFor(savedLocation: String): ByteArray? {
         if (savedLocation.isBlank()) return null
+        val normalized = savedLocation.normalizePathForCompare()
         return localMediaLibraryCoordinator.cacheState.value.folders
             .asSequence()
             .flatMap { it.tracks.asSequence() }
-            .firstOrNull { it.path == savedLocation }
+            .firstOrNull { track ->
+                track.path == savedLocation ||
+                    track.referencePaths.any { it.normalizePathForCompare() == normalized }
+            }
             ?.coverBytes
     }
 
@@ -379,6 +470,23 @@ class DownloadManager(
             queueMutex.withLock {
                 activeJobs.remove(id)?.cancel()
             }
+            val item = downloadsMap.value[id]
+            val location = item?.savedLocation?.takeIf { it.isNotBlank() }
+            if (item?.status == DownloadStatus.Completed && location != null) {
+                val matchingRefs = localMediaLibraryCoordinator.cacheState.value.folders
+                    .asSequence()
+                    .flatMap { it.tracks.asSequence() }
+                    .firstOrNull { location in it.referencePaths }
+                    ?.referencePaths
+                    ?: setOf(location)
+                deletedPaths.update { it + matchingRefs }
+                withContext(Dispatchers.Default) {
+                    val deleted = deleteDownloadFile(location)
+                    if (!deleted) {
+                        logger.w { "[Download $id] could not delete file at $location" }
+                    }
+                }
+            }
             downloadsMap.update { it - id }
             cleanupTempFiles(id)
             persistCompletedDownloads()
@@ -386,11 +494,12 @@ class DownloadManager(
         }
     }
 
-    fun clearCompleted() {
+    fun clearFailed() {
         downloadsMap.update { map ->
-            map.filter { it.value.status != DownloadStatus.Completed }
+            map.filter { (_, item) ->
+                item.status !is DownloadStatus.Failed && item.status != DownloadStatus.Cancelled
+            }
         }
-        scope.launch { persistCompletedDownloads() }
     }
 
     private suspend fun processQueue() {

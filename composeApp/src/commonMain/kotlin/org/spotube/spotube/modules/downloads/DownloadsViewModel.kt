@@ -42,22 +42,29 @@ data class DownloadRowUiState(
     val error: String?,
     val action: DownloadRowAction,
     val savedLocation: String? = null,
-    val isPlayable: Boolean = false
+    val isPlayable: Boolean = false,
+    val coverBytes: ByteArray? = null
 )
 
 data class DownloadsUiState(
     val items: List<DownloadRowUiState> = emptyList(),
     val activeCount: Int = 0,
     val completedCount: Int = 0,
+    val failedCount: Int = 0,
     val playableCount: Int = 0,
-    val canClearCompleted: Boolean = false,
-    /** Folder new downloads are saved to, shown so users can find their files. */
+    val canClearFailed: Boolean = false,
+    /** Folder new downloads are saved to, shown in the empty state so users know where files go. */
     val folder: String = ""
 )
 
-internal fun downloadsUiState(items: List<DownloadItem>, folder: String = ""): DownloadsUiState {
+internal fun downloadsUiState(
+    items: List<DownloadItem>,
+    folder: String = "",
+    coverBytesFor: (String) -> ByteArray? = { null },
+): DownloadsUiState {
     val sorted = items.sortedWith(DownloadItemComparator)
     val completedCount = sorted.count { it.status == DownloadStatus.Completed }
+    val failedCount = sorted.count { it.status is DownloadStatus.Failed || it.status == DownloadStatus.Cancelled }
     val playableCount = sorted.count {
         it.status == DownloadStatus.Completed && !it.savedLocation.isNullOrBlank()
     }
@@ -81,13 +88,15 @@ internal fun downloadsUiState(items: List<DownloadItem>, folder: String = ""): D
                     else -> DownloadRowAction.Cancel
                 },
                 savedLocation = item.savedLocation,
-                isPlayable = playable
+                isPlayable = playable,
+                coverBytes = item.savedLocation?.let(coverBytesFor)
             )
         },
         activeCount = items.count { it.status == DownloadStatus.Downloading || it.status == DownloadStatus.Queued },
         completedCount = completedCount,
+        failedCount = failedCount,
         playableCount = playableCount,
-        canClearCompleted = completedCount > 0,
+        canClearFailed = failedCount > 0,
         folder = folder
     )
 }
@@ -102,8 +111,9 @@ class DownloadsViewModel(
         emptyList()
     )
 
-    val uiState = combine(downloadManager.downloadsFlow, downloadManager.downloadFolder, ::downloadsUiState)
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), DownloadsUiState())
+    val uiState = combine(downloadManager.downloadsFlow, downloadManager.downloadFolder) { items, folder ->
+        downloadsUiState(items, folder, downloadManager::coverBytesFor)
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), DownloadsUiState())
 
     fun downloadTrack(track: MetadataTrack) {
         downloadManager.enqueue(track)
@@ -170,7 +180,7 @@ class DownloadsViewModel(
         downloadManager.remove(id)
     }
 
-    fun clearCompleted() {
-        downloadManager.clearCompleted()
+    fun clearFailed() {
+        downloadManager.clearFailed()
     }
 }

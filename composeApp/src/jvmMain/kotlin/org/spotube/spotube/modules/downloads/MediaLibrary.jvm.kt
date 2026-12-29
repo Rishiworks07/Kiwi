@@ -49,3 +49,12 @@ internal actual fun downloadedFileExists(location: String): Boolean {
         meta != null && (meta.size ?: 0L) > 0L
     }.getOrDefault(false)
 }
+
+internal actual fun deleteDownloadFile(location: String): Boolean {
+    if (location.isBlank()) return true
+    val path = location.toPath()
+    return runCatching {
+        FileSystem.SYSTEM.delete(path, mustExist = false)
+        !FileSystem.SYSTEM.exists(path)
+    }.getOrDefault(false)
+}

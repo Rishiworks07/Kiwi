@@ -98,6 +98,47 @@ internal actual fun downloadedFileExists(location: String): Boolean {
     }.getOrDefault(false)
 }
 
+internal actual fun deleteDownloadFile(location: String): Boolean {
+    if (location.isBlank()) return true
+    val context = GlobalContext.get().get<Context>()
+    if (location.startsWith("content:")) {
+        val uri = Uri.parse(location)
+        val deleted = runCatching {
+            if (DocumentsContract.isDocumentUri(context, uri)) {
+                DocumentsContract.deleteDocument(context.contentResolver, uri)
+            } else {
+                context.contentResolver.delete(uri, null, null) > 0
+            }
+        }.getOrDefault(false)
+        return deleted || !downloadedFileExists(location)
+    }
+    val path = location.toPath()
+    val deleted = runCatching {
+        FileSystem.SYSTEM.delete(path, mustExist = false)
+        !FileSystem.SYSTEM.exists(path)
+    }.getOrDefault(false)
+    if (deleted) {
+        runCatching { MediaScannerConnection.scanFile(context, arrayOf(location), null, null) }
+        return true
+    }
+    // Scoped storage fallback: remove matching MediaStore entry by DATA path if POSIX delete failed.
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+        val removed = runCatching {
+            context.contentResolver.delete(
+                MediaStore.Audio.Media.EXTERNAL_CONTENT_URI,
+                "${MediaStore.MediaColumns.DATA} = ?",
+                arrayOf(location)
+            ) > 0 || context.contentResolver.delete(
+                MediaStore.Downloads.EXTERNAL_CONTENT_URI,
+                "${MediaStore.MediaColumns.DATA} = ?",
+                arrayOf(location)
+            ) > 0
+        }.getOrDefault(false)
+        if (removed) return true
+    }
+    return !downloadedFileExists(location)
+}
+
 private fun writeToDocumentTree(
     context: Context,
     treeUri: Uri,
