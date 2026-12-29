@@ -141,8 +141,9 @@ class PlaybackService : MediaLibraryService(), KoinComponent {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
         val manager = getSystemService(NotificationManager::class.java)
         manager.deleteNotificationChannel(LEGACY_CHANNEL_ID)
+        manager.deleteNotificationChannel(LEGACY_CONTROLS_CHANNEL_ID)
         fun channel(name: String, description: String? = null) =
-            NotificationChannel(CHANNEL_ID, name, NotificationManager.IMPORTANCE_DEFAULT).apply {
+            NotificationChannel(CHANNEL_ID, name, NotificationManager.IMPORTANCE_LOW).apply {
                 this.description = description
                 setSound(null, null)
                 enableVibration(false)
@@ -456,7 +457,8 @@ class PlaybackService : MediaLibraryService(), KoinComponent {
     companion object {
         private const val TAG = "PlaybackService"
         private const val LEGACY_CHANNEL_ID = "kiwi_playback"
-        private const val CHANNEL_ID = "kiwi_playback_controls"
+        private const val LEGACY_CONTROLS_CHANNEL_ID = "kiwi_playback_controls"
+        private const val CHANNEL_ID = "kiwi_playback_silent"
         private const val NOTIFICATION_ID = 1
     }
 }

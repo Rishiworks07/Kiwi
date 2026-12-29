@@ -143,9 +143,8 @@ val navigationModule = module {
         }
     }
     navigation<Routes.Search> {
-        MetadataPluginGuard {
-            SearchScreen()
-        }
+        // Not guarded as a whole: Podcasts search works directly over RSS without a plugin.
+        SearchScreen()
     }
     navigation<Routes.Library> {
         // Not guarded as a whole: Local tracks and Downloads work without a plugin.
