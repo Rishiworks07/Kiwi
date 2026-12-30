@@ -78,7 +78,8 @@ class TrackAnalysisTargetsTest {
     @Test
     fun onlyRequestsFromTheFirstByteWaitForTheCache() {
         assertTrue(wholeFileRangeRequest("bytes=0-"))
-        assertTrue(wholeFileRangeRequest("bytes=0-1000"))
+        // Bounded ranges (e.g. AVPlayer probes or partial reads) never produce a cached file.
+        assertTrue(!wholeFileRangeRequest("bytes=0-1000"))
         assertTrue(!wholeFileRangeRequest("bytes=3235840-"))
         assertTrue(!wholeFileRangeRequest("bytes=10-20"))
     }

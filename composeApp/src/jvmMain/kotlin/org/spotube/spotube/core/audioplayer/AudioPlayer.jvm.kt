@@ -110,6 +110,7 @@ actual class AudioPlayer actual constructor(context: Any) : AudioPlayerInterface
     private var shuffleEnabled = false
     private var disposed = false
     private var hasStartedPlayback = false
+    private var replayGeneration = 0L
     private var positionPollingJob: Job? = null
 
     private val _playerState = MutableStateFlow(PlayerState.IDLE)
@@ -158,6 +159,7 @@ actual class AudioPlayer actual constructor(context: Any) : AudioPlayerInterface
         )
         audioListPlayerComponent = object : AudioListPlayerComponent(mediaPlayerFactory) {
             override fun opening(mediaPlayer: MediaPlayer) {
+                lock.withLock { replayGeneration++ }
                 _playerState.tryEmit(PlayerState.BUFFERING)
                 volumeReapplyCount.set(0)
                 mediaPlayer.submit { if (!disposed) mediaPlayer.audio().setVolume(fadedVlcVolume()) }
@@ -175,7 +177,10 @@ actual class AudioPlayer actual constructor(context: Any) : AudioPlayerInterface
             }
 
             override fun playing(mediaPlayer: MediaPlayer) {
-                hasStartedPlayback = true
+                lock.withLock {
+                    replayGeneration++
+                    hasStartedPlayback = true
+                }
                 _playerState.tryEmit(PlayerState.PLAYING)
                 volumeReapplyCount.set(0)
                 mediaPlayer.submit { if (!disposed) mediaPlayer.audio().setVolume(fadedVlcVolume()) }
@@ -186,12 +191,57 @@ actual class AudioPlayer actual constructor(context: Any) : AudioPlayerInterface
             }
 
             override fun stopped(mediaPlayer: MediaPlayer) {
+                lock.withLock {
+                    replayGeneration++
+                    hasStartedPlayback = false
+                }
                 _playerState.tryEmit(PlayerState.IDLE)
             }
 
             override fun finished(mediaPlayer: MediaPlayer) {
-                _playerState.tryEmit(PlayerState.COMPLETED)
-                _completion.tryEmit(Unit)
+                val replayIndex: Int
+                val replayGen: Long
+                val shouldRepeatOne: Boolean
+                val isLastTrack: Boolean
+                lock.withLock {
+                    hasStartedPlayback = false
+                    shouldRepeatOne = _loopState.value == LoopState.ONE && currentIndex in currentPlaylist.indices
+                    replayIndex = currentIndex
+                    replayGen = ++replayGeneration
+                    isLastTrack = _loopState.value != LoopState.ALL && currentIndex >= currentPlaylist.lastIndex
+                }
+                if (shouldRepeatOne) {
+                    // Wait briefly before explicitly replaying: builds where PlaybackMode.REPEAT
+                    // works restart the item on their own (no double-restart stutter), while older
+                    // libVLC 3.x builds that miss REPEAT toggled mid-song still loop cleanly.
+                    scope.launch {
+                        delay(REPEAT_FALLBACK_DELAY)
+                        val shouldReplay = lock.withLock {
+                            !disposed &&
+                                replayGeneration == replayGen &&
+                                _loopState.value == LoopState.ONE &&
+                                currentIndex == replayIndex &&
+                                replayIndex in currentPlaylist.indices &&
+                                !hasStartedPlayback &&
+                                _playerState.value != PlayerState.PLAYING &&
+                                _playerState.value != PlayerState.BUFFERING
+                        }
+                        if (shouldReplay) {
+                            lock.withLock {
+                                pendingNextIndex = replayIndex
+                                applyTrackGainDirect(currentPlaylist[replayIndex].url)
+                            }
+                            mediaPlayer.submit {
+                                if (!disposed) mediaListPlayer.controls().play(replayIndex)
+                            }
+                        }
+                    }
+                    return
+                }
+                if (isLastTrack) {
+                    _playerState.tryEmit(PlayerState.COMPLETED)
+                    _completion.tryEmit(Unit)
+                }
             }
 
             override fun timeChanged(
@@ -238,6 +288,11 @@ actual class AudioPlayer actual constructor(context: Any) : AudioPlayerInterface
             }
 
             override fun error(mediaPlayer: MediaPlayer) {
+                lock.withLock {
+                    replayGeneration++
+                    hasStartedPlayback = false
+                    pendingNextIndex = null
+                }
                 _playerState.tryEmit(PlayerState.IDLE)
                 _error.tryEmit(IllegalStateException("VLC encountered a playback error"))
             }
@@ -266,6 +321,7 @@ actual class AudioPlayer actual constructor(context: Any) : AudioPlayerInterface
 
                     if (targetIndex >= 0 && targetIndex < currentPlaylist.size) {
                         logger.d { "nextItem: updating currentIndex from $currentIndex to $targetIndex" }
+                        replayGeneration++
                         currentIndex = targetIndex
                         _currentMediaItem.tryEmit(currentPlaylist[targetIndex])
                         // The new track's loudness gain, before its audio output opens.
@@ -279,12 +335,21 @@ actual class AudioPlayer actual constructor(context: Any) : AudioPlayerInterface
             }
 
             override fun mediaListPlayerFinished(mediaListPlayer: uk.co.caprica.vlcj.player.list.MediaListPlayer) {
-                _playerState.tryEmit(PlayerState.COMPLETED)
-                _completion.tryEmit(Unit)
+                val shouldEmit = lock.withLock {
+                    hasStartedPlayback = false
+                    pendingNextIndex = null
+                    _loopState.value != LoopState.ONE && _playerState.value != PlayerState.COMPLETED
+                }
+                if (shouldEmit) {
+                    _playerState.tryEmit(PlayerState.COMPLETED)
+                    _completion.tryEmit(Unit)
+                }
             }
 
             override fun stopped(mediaListPlayer: uk.co.caprica.vlcj.player.list.MediaListPlayer) {
                 lock.withLock {
+                    hasStartedPlayback = false
+                    pendingNextIndex = null
                     if (suppressStoppedIdle) {
                         suppressStoppedIdle = false
                         return
@@ -318,6 +383,9 @@ actual class AudioPlayer actual constructor(context: Any) : AudioPlayerInterface
             if (hasStartedPlayback) {
                 mediaListPlayer.controls().setPause(false)
             } else {
+                // Skip duplicate back-to-back play(index) when load/jumpTo just issued one.
+                if (pendingNextIndex == currentIndex && _playerState.value == PlayerState.BUFFERING) return
+                pendingNextIndex = currentIndex
                 applyTrackGainDirect(currentPlaylist.getOrNull(currentIndex)?.url)
                 mediaListPlayer.controls().play(currentIndex)
             }
@@ -334,6 +402,7 @@ actual class AudioPlayer actual constructor(context: Any) : AudioPlayerInterface
     actual override suspend fun stop() {
         lock.withLock {
             if (disposed) return
+            replayGeneration++
             mediaListPlayer.controls().stop()
             hasStartedPlayback = false
             _position.tryEmit(Duration.ZERO)
@@ -420,6 +489,7 @@ actual class AudioPlayer actual constructor(context: Any) : AudioPlayerInterface
 
             // Stop any active stream before swapping the media list so old audio can never
             // keep playing under newly emitted metadata (empty/clear or autoPlay=false).
+            replayGeneration++
             val shouldStop = hasStartedPlayback ||
                 _playerState.value == PlayerState.PLAYING ||
                 _playerState.value == PlayerState.BUFFERING
@@ -488,11 +558,12 @@ actual class AudioPlayer actual constructor(context: Any) : AudioPlayerInterface
         lock.withLock {
             if (disposed) return
             val insertIndex = if (currentIndex >= 0) currentIndex + 1 else 0
-            originalPlaylist.add(insertIndex, mediaItem)
+            val origInsertIndex = if (shuffleEnabled) originalPlaylist.size else insertIndex.coerceIn(0, originalPlaylist.size)
+            originalPlaylist.add(origInsertIndex, mediaItem)
             currentPlaylist.add(insertIndex, mediaItem)
-            mediaList.media().clear()
-            currentPlaylist.forEach { item ->
-                mediaList.media().add(item.toMrl())
+            // Insert in place instead of clearing the active media list mid-playback.
+            if (!mediaList.media().insert(insertIndex, mediaItem.toMrl())) {
+                rebuildVlcMediaListLocked()
             }
             _playlist.tryEmit(currentPlaylist.toList())
             if (currentIndex == -1) {
@@ -592,6 +663,7 @@ actual class AudioPlayer actual constructor(context: Any) : AudioPlayerInterface
                 (currentIndex + 1).coerceAtMost(currentPlaylist.lastIndex)
             }
             logger.d { "skipToNext: currentIndex=$currentIndex, targetIndex=$nextIndex" }
+            replayGeneration++
             currentIndex = nextIndex
             _currentMediaItem.value = currentPlaylist[nextIndex]
             pendingNextIndex = nextIndex
@@ -609,6 +681,7 @@ actual class AudioPlayer actual constructor(context: Any) : AudioPlayerInterface
                 (currentIndex - 1).coerceAtLeast(0)
             }
             logger.d { "skipToPrevious: currentIndex=$currentIndex, targetIndex=$prevIndex" }
+            replayGeneration++
             currentIndex = prevIndex
             _currentMediaItem.value = currentPlaylist[prevIndex]
             pendingNextIndex = prevIndex
@@ -620,9 +693,12 @@ actual class AudioPlayer actual constructor(context: Any) : AudioPlayerInterface
     actual override suspend fun jumpTo(index: Int) {
         lock.withLock {
             if (disposed || index !in currentPlaylist.indices) return
+            replayGeneration++
             currentIndex = index
             _currentMediaItem.tryEmit(currentPlaylist[index])
             pendingNextIndex = index
+            hasStartedPlayback = false
+            _playerState.tryEmit(PlayerState.BUFFERING)
             applyTrackGainDirect(currentPlaylist[index].url)
             mediaListPlayer.controls().play(index)
         }
@@ -759,6 +835,7 @@ actual class AudioPlayer actual constructor(context: Any) : AudioPlayerInterface
     actual override fun dispose() {
         lock.withLock {
             if (disposed) return
+            replayGeneration++
             disposed = true
         }
 
@@ -932,6 +1009,7 @@ actual class AudioPlayer actual constructor(context: Any) : AudioPlayerInterface
         const val VLC_CACHING_MS = 300
 
         private val OUTPUT_POLL = 3.seconds
+        private val REPEAT_FALLBACK_DELAY = 350.milliseconds
 
         /** Max volume corrections per intentional change/stream start so a clamping backend can't loop. */
         private const val MAX_VOLUME_REAPPLIES = 5

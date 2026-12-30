@@ -18,6 +18,8 @@
 package org.spotube.spotube.core.di
 
 import org.spotube.spotube.core.audioplayer.crossfade.NowPlayingDisplay
+import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import org.spotube.spotube.core.audioplayer.crossfade.CrossfadeService
 import org.spotube.spotube.core.audioplayer.analysis.TrackAnalysisRepository
@@ -361,6 +363,9 @@ val sharedModules = module {
     singleOf(::LocalServer) withOptions {
         createdAtStart()
     }
+    single { org.spotube.spotube.core.server.StreamPrewarmer(get(), get(), get(), get()) } withOptions {
+        createdAtStart()
+    }
     single { RemoteControlHandler(get(), get(), get(), get()) }
     single { RemoteControlClient(get()) }
     singleOf(::DeviceDiscoveryService)
@@ -381,7 +386,11 @@ val sharedModules = module {
         DeviceAudioPlayerQueue(
             get(), get(), get(), get(), get(),
             activeProxyPort = {
-                get<LocalServer>().port.value
+                val localServer = get<LocalServer>()
+                localServer.port.value
+                    ?: kotlinx.coroutines.withTimeoutOrNull(5_000L) {
+                        localServer.port.filterNotNull().first()
+                    }
                     ?: settingsProvider.settingsState.value?.playbackProxyServerPort
                     ?: 14769
             }

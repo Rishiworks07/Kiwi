@@ -635,4 +635,17 @@ class DeviceAudioPlayerQueueTest {
         assertEquals(0, fakePlayer.jumpToCallCount)
         assertEquals(0, fakePlayer.playCallCount)
     }
+
+    @Test
+    fun `loop one does not trigger endless recommendations on last track`() = runTest {
+        val queue = createQueue()
+        val entry = streamingEntry("t1")
+        queue.load(listOf(entry), autoPlay = true, startPosition = 0)
+        fakePlayer.setLoopState(LoopState.ONE)
+        fakePlayer.emitCompletion()
+        withContext(Dispatchers.Default) { delay(50) }
+
+        assertEquals(1, queue.queueFlow.value.size)
+        assertEquals(0, fakePlayer.addMediaItemCallCount)
+    }
 }

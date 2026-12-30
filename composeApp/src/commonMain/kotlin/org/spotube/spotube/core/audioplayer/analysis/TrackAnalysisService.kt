@@ -17,6 +17,7 @@
 
 package org.spotube.spotube.core.audioplayer.analysis
 
+import io.ktor.client.plugins.HttpTimeout
 import io.ktor.client.request.prepareGet
 import io.ktor.client.statement.bodyAsChannel
 import io.ktor.utils.io.discard
@@ -91,6 +92,16 @@ class TrackAnalysisService(
     /** Keys that failed (unsupported format...): not tried again this session. */
     private val failed = mutableSetOf<String>()
     private var prefetch: Pair<String, Job>? = null
+    // Dedicated client with unbounded requestTimeoutMillis so slow/large tracks finish caching.
+    private val prefetchClient by lazy {
+        httpClients.create {
+            install(HttpTimeout) {
+                connectTimeoutMillis = 12_000
+                socketTimeoutMillis = 45_000
+                requestTimeoutMillis = Long.MAX_VALUE
+            }
+        }
+    }
 
     init {
         val enabled = settings.userSettings
@@ -98,7 +109,10 @@ class TrackAnalysisService(
             .distinctUntilChanged()
         scope.launch {
             enabled.flatMapLatest { on ->
-                if (!on) return@flatMapLatest emptyFlow()
+                if (!on) {
+                    cancelPrefetch()
+                    return@flatMapLatest emptyFlow()
+                }
                 // Which tracks matter, and whether the next one is due to be fetched.
                 val targets = combine(
                     audioPlayer.currentMediaItemFlow, audioPlayer.playlistFlow, audioPlayer.loopStateFlow, queue.queueFlow
@@ -108,8 +122,19 @@ class TrackAnalysisService(
                     fun target(url: String?) = url?.let { u -> byUrl[u]?.let { Target(u, it) } }
                     target(current?.url) to target(next?.url)
                 }.distinctUntilChanged()
-                val shouldPrefetchNext = combine(audioPlayer.positionFlow, audioPlayer.durationFlow) { position, duration ->
-                    position >= PREFETCH_AFTER_START || (duration > Duration.ZERO && duration - position <= PREFETCH_LEAD)
+                val shouldPrefetchNext = combine(
+                    audioPlayer.positionFlow,
+                    audioPlayer.durationFlow,
+                    audioPlayer.bufferingPositionFlow,
+                ) { position, duration, buffered ->
+                    val minStart = if (duration > Duration.ZERO) minOf(PREFETCH_AFTER_START, duration / 2) else PREFETCH_AFTER_START
+                    val nearEnd = duration > PREFETCH_LEAD && duration - position <= PREFETCH_LEAD
+                    // On slow connections, don't start downloading the next full track until the
+                    // current track has a healthy buffer ahead (or the backend doesn't report it).
+                    val currentHasHeadroom = buffered <= Duration.ZERO ||
+                        buffered - position >= PREFETCH_MIN_BUFFER_AHEAD ||
+                        (duration > Duration.ZERO && buffered >= duration - 2.seconds)
+                    (position >= minStart && currentHasHeadroom) || nearEnd
                 }.distinctUntilChanged()
                 // A newly cached track may be one we wait for.
                 val cached = cacheManager.committed.map { }.onStart { emit(Unit) }
@@ -126,21 +151,25 @@ class TrackAnalysisService(
         }
     }
 
+    private fun cancelPrefetch() {
+        prefetch?.second?.cancel()
+        prefetch = null
+    }
+
     /** A queue entry and the url the player plays it from (the entry's own url is empty for streams). */
     private data class Target(val url: String, val entry: QueueEntry)
 
     private suspend fun refresh(current: Target?, next: Target?, nearEnd: Boolean) = work.withLock {
+        // Stop any stale prefetch immediately before running blocking Rust audio decode.
+        val running = prefetch
+        if (running != null && running.first != next?.url) {
+            cancelPrefetch()
+        }
         val wanted = listOfNotNull(current, next)
         // Keep what the player may still be on; drop the rest.
         _analyses.value = _analyses.value.filterKeys { url -> wanted.any { it.url == url } }
         if (current != null) ensure(current, fetch = false)
         if (next != null) ensure(next, fetch = nearEnd)
-        // A prefetch for a track that is no longer next is stopped (the proxy drops the partial file).
-        val running = prefetch
-        if (running != null && running.first != next?.url) {
-            running.second.cancel()
-            prefetch = null
-        }
     }
 
     /** Publishes [entry]'s analysis, measuring it if its audio is on the device; [fetch]es it if allowed. */
@@ -194,18 +223,24 @@ class TrackAnalysisService(
     /** Downloads [entry] through the stream proxy, which stores it in the music cache. */
     private fun startPrefetch(url: String, entry: QueueEntry.StreamingTrack) {
         if (!settings.userSettings.value.enableMusicCaching || entry.protocol != StreamProtocol.PROGRESSIVE) return
-        if (prefetch?.first == url) return
-        prefetch?.second?.cancel()
+        if (prefetch?.first == url && prefetch?.second?.isActive == true) return
+        cancelPrefetch()
         log.d { "Prefetching $url" }
-        prefetch = url to scope.launch {
+        lateinit var job: Job
+        job = scope.launch {
             try {
-                httpClients.default.prepareGet(url).execute { it.bodyAsChannel().discard() }
+                prefetchClient.prepareGet(url).execute { it.bodyAsChannel().discard() }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 log.d { "Prefetch of $url failed: ${e.message}" }
+            } finally {
+                if (prefetch?.second === job) {
+                    prefetch = null
+                }
             }
         }
+        prefetch = url to job
     }
 
     companion object {
@@ -214,5 +249,8 @@ class TrackAnalysisService(
 
         /** Also prefetch when within this distance of the end, for very short tracks. */
         val PREFETCH_LEAD: Duration = 90.seconds
+
+        /** Avoid starving the current track's buffer on slow networks before prefetching the next. */
+        val PREFETCH_MIN_BUFFER_AHEAD: Duration = 15.seconds
     }
 }

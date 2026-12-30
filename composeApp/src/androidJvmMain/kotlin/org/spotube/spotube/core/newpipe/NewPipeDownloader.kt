@@ -23,9 +23,11 @@ import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
 import org.spotube.spotube.core.paths.Paths
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import okhttp3.Call
 import okhttp3.Cookie
@@ -41,6 +43,11 @@ import org.schabi.newpipe.extractor.downloader.Request
 import org.schabi.newpipe.extractor.downloader.Response
 import java.io.IOException
 import java.util.concurrent.TimeUnit
+
+private const val MAX_RESPONSE_BODY_BYTES = 16L * 1024L * 1024L
+private const val DEFAULT_USER_AGENT =
+    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36"
+private val METHODS_REQUIRING_BODY = setOf("POST", "PUT", "PATCH")
 
 /**
  * Tracks synchronous OkHttp [Call]s issued inside a NewPipe extractor invocation so coroutine
@@ -104,24 +111,26 @@ class NewPipeDownloader(private val cookieJar: PersistentCookieJar) : Downloader
             throw IOException("NewPipe request cancelled")
         }
 
-        val httpMethod = request.httpMethod()
+        val httpMethod = request.httpMethod().uppercase()
         val url = request.url()
         val headers = request.headers()
         val dataToSend = request.dataToSend()
+        val requestBody = when {
+            dataToSend != null -> dataToSend.toRequestBody()
+            httpMethod in METHODS_REQUIRING_BODY -> ByteArray(0).toRequestBody()
+            else -> null
+        }
 
         val requestBuilder = okhttp3.Request.Builder()
-            .method(httpMethod, dataToSend?.toRequestBody())
+            .method(httpMethod, requestBody)
             .url(url)
 
         headers.forEach { (key, values) ->
             values.forEach { value -> requestBuilder.addHeader(key, value) }
         }
 
-        if (!headers.containsKey("User-Agent") && !headers.containsKey("user-agent")) {
-            requestBuilder.addHeader(
-                "User-Agent",
-                "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"
-            )
+        if (headers.keys.none { it.equals("User-Agent", ignoreCase = true) }) {
+            requestBuilder.addHeader("User-Agent", DEFAULT_USER_AGENT)
         }
 
         val call = client.newCall(requestBuilder.build())
@@ -134,7 +143,13 @@ class NewPipeDownloader(private val cookieJar: PersistentCookieJar) : Downloader
 
         return try {
             call.execute().use { response ->
-                val responseBody = response.body.string()
+                val body = response.body
+                val source = body.source()
+                source.request(MAX_RESPONSE_BODY_BYTES + 1L)
+                if (source.buffer.size > MAX_RESPONSE_BODY_BYTES) {
+                    throw IOException("NewPipe response exceeded ${MAX_RESPONSE_BODY_BYTES} bytes")
+                }
+                val responseBody = body.string()
                 val latestUrl = response.request.url.toString()
 
                 Response(
@@ -172,7 +187,11 @@ class NewPipeDownloader(private val cookieJar: PersistentCookieJar) : Downloader
             }
         }
 
-            /**
+        fun clearCookies() {
+            instance?.cookieJar?.clear()
+        }
+
+        /**
          * Safe to call on every Activity creation: the process (and so this singleton) outlives
          * the Activity, and a second [PersistentCookieJar] would open a second DataStore on the
          * same cookies file, which DataStore rejects.
@@ -186,59 +205,161 @@ class NewPipeDownloader(private val cookieJar: PersistentCookieJar) : Downloader
     }
 }
 
+@Serializable
+internal data class PersistedCookie(
+    val name: String,
+    val value: String,
+    val domain: String,
+    val path: String = "/",
+    val expiresAt: Long,
+    val secure: Boolean = false,
+    val httpOnly: Boolean = false,
+    val hostOnly: Boolean = false,
+) {
+    fun toOkHttpCookie(): Cookie? = runCatching {
+        Cookie.Builder()
+            .name(name)
+            .value(value)
+            .apply {
+                if (hostOnly) hostOnlyDomain(domain) else domain(domain)
+            }
+            .path(path)
+            .expiresAt(expiresAt)
+            .apply {
+                if (secure) secure()
+                if (httpOnly) httpOnly()
+            }
+            .build()
+    }.getOrNull()
+}
+
+internal fun Cookie.toPersistedCookie(): PersistedCookie = PersistedCookie(
+    name = name,
+    value = value,
+    domain = domain,
+    path = path,
+    expiresAt = expiresAt,
+    secure = secure,
+    httpOnly = httpOnly,
+    hostOnly = hostOnly,
+)
+
+private const val MAX_PERSISTED_COOKIES = 256
+private const val COOKIE_PERSIST_DEBOUNCE_MS = 500L
+private const val COOKIE_KEY_V2 = "newpipe_cookies_v2"
+private const val COOKIE_KEY_LEGACY = "newpipe_cookies"
+
 class PersistentCookieJar(private val paths: Paths) : CookieJar {
     private val lock = Any()
+    // Keyed by normalized cookie domain (lowercase, without leading dot) so subdomain requests
+    // (e.g. music.youtube.com) receive domain cookies set by www.youtube.com.
     private val cookieStore = mutableMapOf<String, MutableList<Cookie>>()
     private val persistScope = kotlinx.coroutines.CoroutineScope(
         kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.IO
     )
     private var pendingPersistJob: kotlinx.coroutines.Job? = null
+    private val cookieJson = Json { ignoreUnknownKeys = true }
     private val dataStore: DataStore<Preferences> = PreferenceDataStoreFactory.createWithPath(
         produceFile = { "${paths.getApplicationDataDirPath()}/kiwi_cookies.preferences_pb".toPath() }
     )
+    @Volatile
+    private var loaded = false
+    private val loadJob = persistScope.launch { loadCookiesAsync() }
 
-    init {
-        loadCookies()
-    }
-
-    private fun loadCookies() {
-        runBlocking {
-            val prefs = runCatching { dataStore.data.first() }.getOrNull() ?: return@runBlocking
-            val json = prefs[stringPreferencesKey("newpipe_cookies")] ?: return@runBlocking
-            synchronized(lock) {
-                try {
-                    val serialized: Map<String, List<String>> = Json.decodeFromString(json)
-                    serialized.forEach { (host, cookieStrings) ->
-                        cookieStore[host] = cookieStrings.mapNotNull { s ->
-                            runCatching {
-                                Cookie.parse(
-                                    HttpUrl.Builder().scheme("https").host(host).build(), s
-                                )
-                            }.getOrNull()
-                        }.toMutableList()
+    private suspend fun loadCookiesAsync() {
+        val prefs = runCatching { dataStore.data.first() }.getOrNull()
+        val now = System.currentTimeMillis()
+        val rawV2 = prefs?.get(stringPreferencesKey(COOKIE_KEY_V2))
+        val hadLegacyOnly = rawV2 == null && prefs?.get(stringPreferencesKey(COOKIE_KEY_LEGACY)) != null
+        synchronized(lock) {
+            if (!rawV2.isNullOrBlank()) {
+                runCatching {
+                    val decoded: List<PersistedCookie> = cookieJson.decodeFromString(rawV2)
+                    decoded.forEach { persisted ->
+                        if (persisted.expiresAt <= now) return@forEach
+                        val cookie = persisted.toOkHttpCookie() ?: return@forEach
+                        val key = normalizeDomainKey(cookie.domain)
+                        cookieStore.getOrPut(key) { mutableListOf() }.add(cookie)
                     }
-                } catch (_: Exception) {
+                    pruneLocked(now)
+                }.onFailure {
                     cookieStore.clear()
                 }
             }
+            loaded = true
+        }
+        // Drop legacy immortalized cookie entries (saved without Expires/Max-Age) once on upgrade.
+        if (hadLegacyOnly) {
+            runCatching {
+                dataStore.edit { p -> p.remove(stringPreferencesKey(COOKIE_KEY_LEGACY)) }
+            }
         }
     }
 
-    private fun scheduleSaveCookies() {
-        val snapshotJson = synchronized(lock) {
-            val serialized = cookieStore.mapValues { (_, cookies) ->
-                cookies.map { cookie ->
-                    "${cookie.name}=${cookie.value}; domain=${cookie.domain}; path=${cookie.path}; ${if (cookie.secure) "Secure" else ""}; ${if (cookie.httpOnly) "HttpOnly" else ""}"
+    private fun ensureLoaded() {
+        if (loaded) return
+        // Called only from OkHttp IO threads (never main thread during init).
+        runBlocking { loadJob.join() }
+    }
+
+    private fun normalizeDomainKey(domain: String): String = domain.lowercase().trimStart('.')
+
+    private fun pruneLocked(now: Long) {
+        val iterator = cookieStore.entries.iterator()
+        var total = 0
+        while (iterator.hasNext()) {
+            val entry = iterator.next()
+            entry.value.removeAll { it.expiresAt <= now }
+            if (entry.value.isEmpty()) {
+                iterator.remove()
+            } else {
+                total += entry.value.size
+            }
+        }
+        if (total > MAX_PERSISTED_COOKIES) {
+            val keep = cookieStore.values
+                .flatten()
+                .sortedByDescending { it.expiresAt }
+                .take(MAX_PERSISTED_COOKIES)
+            cookieStore.clear()
+            keep.forEach { cookie ->
+                cookieStore.getOrPut(normalizeDomainKey(cookie.domain)) { mutableListOf() }.add(cookie)
+            }
+        }
+    }
+
+    private fun scheduleSaveLocked(now: Long) {
+        pruneLocked(now)
+        val snapshot = cookieStore.values
+            .flatten()
+            .filter { it.persistent && it.expiresAt > now }
+            .map { it.toPersistedCookie() }
+        val snapshotJson = cookieJson.encodeToString(snapshot)
+        // Hold lock across cancel+launch so an older thread can never cancel a newer write.
+        pendingPersistJob?.cancel()
+        pendingPersistJob = persistScope.launch {
+            delay(COOKIE_PERSIST_DEBOUNCE_MS)
+            runCatching {
+                dataStore.edit { prefs ->
+                    prefs.remove(stringPreferencesKey(COOKIE_KEY_LEGACY))
+                    prefs[stringPreferencesKey(COOKIE_KEY_V2)] = snapshotJson
                 }
             }
-            Json.encodeToString(serialized)
         }
+    }
+
+    fun clear() {
         synchronized(lock) {
+            // Prevent an in-flight cold-start disk read from repopulating cookies after clear().
+            loadJob.cancel()
+            loaded = true
+            cookieStore.clear()
             pendingPersistJob?.cancel()
             pendingPersistJob = persistScope.launch {
                 runCatching {
                     dataStore.edit { prefs ->
-                        prefs[stringPreferencesKey("newpipe_cookies")] = snapshotJson
+                        prefs.remove(stringPreferencesKey(COOKIE_KEY_LEGACY))
+                        prefs.remove(stringPreferencesKey(COOKIE_KEY_V2))
                     }
                 }
             }
@@ -246,32 +367,41 @@ class PersistentCookieJar(private val paths: Paths) : CookieJar {
     }
 
     override fun saveFromResponse(url: HttpUrl, cookies: List<Cookie>) {
-        val host = url.host
+        if (cookies.isEmpty()) return
+        ensureLoaded()
         val now = System.currentTimeMillis()
         synchronized(lock) {
-            val hostCookies = cookieStore.getOrPut(host) { mutableListOf() }
             for (newCookie in cookies) {
-                val existingIndex =
-                    hostCookies.indexOfFirst { it.name == newCookie.name && it.path == newCookie.path }
-                if (existingIndex >= 0) {
-                    hostCookies[existingIndex] = newCookie
+                val key = normalizeDomainKey(newCookie.domain)
+                val bucket = cookieStore.getOrPut(key) { mutableListOf() }
+                val existingIndex = bucket.indexOfFirst {
+                    it.name == newCookie.name &&
+                        it.domain.equals(newCookie.domain, ignoreCase = true) &&
+                        it.path == newCookie.path &&
+                        it.hostOnly == newCookie.hostOnly
+                }
+                if (newCookie.expiresAt <= now) {
+                    if (existingIndex >= 0) bucket.removeAt(existingIndex)
+                } else if (existingIndex >= 0) {
+                    bucket[existingIndex] = newCookie
                 } else {
-                    hostCookies.add(newCookie)
+                    bucket.add(newCookie)
                 }
             }
-            hostCookies.removeAll { it.expiresAt < now }
+            scheduleSaveLocked(now)
         }
-        scheduleSaveCookies()
     }
 
     override fun loadForRequest(url: HttpUrl): List<Cookie> {
-        val host = url.host
+        ensureLoaded()
+        val host = url.host.lowercase()
         val now = System.currentTimeMillis()
         return synchronized(lock) {
-            val hostCookies = cookieStore[host] ?: return@synchronized emptyList()
-            hostCookies.filter { cookie ->
-                cookie.matches(url) && cookie.expiresAt >= now
-            }
+            cookieStore.entries.asSequence()
+                .filter { (domain, _) -> host == domain || host.endsWith(".$domain") }
+                .flatMap { (_, cookies) -> cookies.asSequence() }
+                .filter { cookie -> cookie.expiresAt > now && cookie.matches(url) }
+                .toList()
         }
     }
 }

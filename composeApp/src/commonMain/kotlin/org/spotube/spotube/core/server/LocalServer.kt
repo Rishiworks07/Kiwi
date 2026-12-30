@@ -68,8 +68,10 @@ class LocalServer(
         // The proxy streams long audio bodies, so requestTimeoutMillis stays unbounded
         // while connectTimeoutMillis and socketTimeoutMillis catch silent stalls.
         install(HttpTimeout) {
-            connectTimeoutMillis = 10_000
-            socketTimeoutMillis = 15_000
+            connectTimeoutMillis = 12_000
+            // Generous socket timeout so paused players, full buffers, and parked crossfade tails
+            // don't get cut off mid-stream while still catching genuinely dead sockets.
+            socketTimeoutMillis = 45_000
             requestTimeoutMillis = Long.MAX_VALUE
         }
     }
@@ -215,8 +217,16 @@ class LocalServer(
                 streamProxy.handleStreamRequest(call, HttpMethod.Get)
             }
 
+            head("/manifest/{trackId}") {
+                streamProxy.handleManifestRequest(call)
+            }
+
             get("/manifest/{trackId}") {
                 streamProxy.handleManifestRequest(call)
+            }
+
+            head("/segment/{trackId}") {
+                streamProxy.handleSegmentRequest(call)
             }
 
             get("/segment/{trackId}") {

@@ -192,4 +192,13 @@ class StreamProxySkipTest {
         assertTrue(cancelled)
         assertTrue(caughtStale)
     }
+
+    @Test
+    fun `wholeFileRangeRequest accepts full range and rejects small probes`() {
+        assertTrue(wholeFileRangeRequest("bytes=0-"))
+        assertTrue(wholeFileRangeRequest("BYTES = 0- "))
+        assertFalse(wholeFileRangeRequest("bytes=0-1"))
+        assertFalse(wholeFileRangeRequest("bytes=0-0"))
+        assertFalse(wholeFileRangeRequest("bytes=1024-"))
+    }
 }
