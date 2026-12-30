@@ -25,15 +25,68 @@ import io.ktor.http.Url
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine
-import kotlin.coroutines.resume
-import kotlin.coroutines.resumeWithException
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import org.schabi.newpipe.extractor.ServiceList.YouTube
+import org.schabi.newpipe.extractor.exceptions.ParsingException
+import org.schabi.newpipe.extractor.services.youtube.YoutubeJavaScriptPlayerManager
 import org.schabi.newpipe.extractor.services.youtube.linkHandler.YoutubeSearchQueryHandlerFactory
 import org.schabi.newpipe.extractor.stream.DeliveryMethod
 import org.schabi.newpipe.extractor.stream.StreamInfoItem
+import java.util.concurrent.atomic.AtomicLong
+import kotlin.coroutines.resume
+import kotlin.coroutines.resumeWithException
 
 /** NewPipe reports durations in seconds (-1 when unknown). */
 private fun secondsToMs(seconds: Long): Long = if (seconds > 0) seconds * 1000 else 0
+
+/**
+ * Serializes NewPipe's stream extraction around `YoutubeJavaScriptPlayerManager`, whose static
+ * throttling-parameter HashMap is unsynchronized and whose JS error fields latch permanently
+ * until `clearAllCaches()` is called.
+ */
+private val newPipeJsMutex = Mutex()
+private val lastJsCacheResetMs = AtomicLong(0L)
+private const val JS_CACHE_RESET_COOLDOWN_MS = 60_000L
+
+private fun Throwable.shouldResetJsCaches(): Boolean {
+    val msg = generateSequence(this) { it.cause }.take(6)
+        .mapNotNull { it.message }
+        .joinToString(" ")
+        .lowercase()
+    return this is ParsingException ||
+        "signature" in msg ||
+        "throttl" in msg ||
+        "decipher" in msg ||
+        "player js" in msg ||
+        "403" in msg
+}
+
+private fun maybeClearJsCaches(): Boolean {
+    val now = System.currentTimeMillis()
+    val prev = lastJsCacheResetMs.get()
+    if (now - prev < JS_CACHE_RESET_COOLDOWN_MS) return false
+    if (!lastJsCacheResetMs.compareAndSet(prev, now)) return false
+    runCatching { YoutubeJavaScriptPlayerManager.clearAllCaches() }
+    return true
+}
+
+private val youtubeVideoIdRegex = Regex("^[a-zA-Z0-9_-]{11}$")
+
+private fun extractVideoId(rawUrl: String): String? = runCatching {
+    val parsed = Url(rawUrl)
+    val host = parsed.host.lowercase()
+    val segments = parsed.pathSegments.filter { it.isNotBlank() }
+    val candidate = when {
+        host == "youtu.be" -> segments.firstOrNull()
+        host.endsWith("youtube.com") -> parsed.parameters["v"] ?: when (segments.firstOrNull()) {
+            "shorts", "live", "embed", "v" -> segments.getOrNull(1)
+            else -> null
+        }
+        else -> null
+    }
+    candidate?.takeIf { youtubeVideoIdRegex.matches(it) }
+}.getOrNull()
 
 actual class NewPipeService {
     private val logger = Logger.withTag("NewPipeService")
@@ -78,8 +131,7 @@ actual class NewPipeService {
 
             results.items.mapNotNull { item ->
                 if (item is StreamInfoItem) {
-                    val videoId = runCatching { Url(item.url).parameters["v"] }.getOrNull()
-                        ?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
+                    val videoId = extractVideoId(item.url) ?: return@mapNotNull null
                     VideoSearchResult(
                         id = videoId,
                         title = item.name,
@@ -94,25 +146,35 @@ actual class NewPipeService {
         }
     }
 
-    actual suspend fun getVideoInfo(id: String): VideoInfo {
+    actual suspend fun getVideoInfo(id: String): VideoInfo = newPipeJsMutex.withLock {
+        try {
+            fetchVideoInfoLocked(id)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Throwable) {
+            if (e.shouldResetJsCaches() && maybeClearJsCaches()) {
+                logger.w(e) { "[Streams $id] clearing NewPipe JS caches and retrying once" }
+                fetchVideoInfoLocked(id)
+            } else {
+                throw e
+            }
+        }
+    }
+
+    private suspend fun fetchVideoInfoLocked(id: String): VideoInfo {
         return runCancellableBlocking {
             val extractor = YouTube.getStreamExtractor("https://www.youtube.com/watch?v=$id")
             extractor.fetchPage()
 
-            // Raw extractor output, before any mapping/filtering, so stream-selection issues can be
-            // traced back to what YouTube actually offered for this video.
-            logger.i {
-                "[Streams $id] '${extractor.name}' raw audioStreams=${extractor.audioStreams.size}:\n" +
-                    extractor.audioStreams.joinToString("\n") { stream ->
-                        "        itag=${stream.itag} format=${stream.format?.name} mime=${stream.format?.mimeType} " +
-                            "suffix=${stream.format?.suffix} codec=${stream.codec} bitrate=${stream.bitrate} " +
-                            "avgBitrate=${stream.averageBitrate} delivery=${stream.deliveryMethod} isUrl=${stream.isUrl} " +
-                            "trackType=${stream.audioTrackType}"
-                    }
+            // Prevent unbounded growth of NewPipe's static throttling parameter cache over long sessions.
+            if (YoutubeJavaScriptPlayerManager.getThrottlingParametersCacheSize() > 512) {
+                runCatching { YoutubeJavaScriptPlayerManager.clearThrottlingParametersCache() }
             }
-            logger.i {
-                "[Streams $id] dashMpdUrl=${extractor.dashMpdUrl.isNotBlank()} hlsUrl=${extractor.hlsUrl.isNotBlank()} " +
-                    "raw videoStreams=${extractor.videoStreams.size} videoOnlyStreams=${extractor.videoOnlyStreams.size}"
+
+            logger.d {
+                "[Streams $id] '${extractor.name}' raw audioStreams=${extractor.audioStreams.size} " +
+                    "dash=${extractor.dashMpdUrl.isNotBlank()} hls=${extractor.hlsUrl.isNotBlank()} " +
+                    "videoStreams=${extractor.videoStreams.size}"
             }
 
             val originalOrUntyped = extractor.audioStreams.filter { stream ->
@@ -124,12 +186,12 @@ actual class NewPipeService {
                 .mapNotNull { stream ->
                     val format = stream.format ?: return@mapNotNull null
                     // Non-URL content is an inline manifest, not something a player or downloader can fetch.
-                    if (!stream.isUrl) return@mapNotNull null
+                    if (!stream.isUrl || stream.content.isNullOrBlank()) return@mapNotNull null
                     AudioStream.Lossy(
                         url = stream.content,
                         codec = normalizeCodec(stream.codec),
                         container = normalizeContainer(format.suffix),
-                        bitrate = stream.bitrate,
+                        bitrate = stream.bitrate.coerceAtLeast(0),
                         protocol = stream.deliveryMethod.toProtocol())
                 } + buildList {
                 if (extractor.dashMpdUrl.isNotBlank()) add(
@@ -153,34 +215,30 @@ actual class NewPipeService {
             }
 
             val videoStreams = extractor.videoStreams
-                .filter { stream -> stream.isUrl && stream.format != null }
-                .map { stream ->
+                .mapNotNull { stream ->
+                    val format = stream.format ?: return@mapNotNull null
+                    if (!stream.isUrl || stream.content.isNullOrBlank()) return@mapNotNull null
                     AudioStream.Lossy(
                         url = stream.content,
-                        codec = stream.codec,
-                        bitrate = stream.bitrate,
-                        container = stream.format!!.suffix)
+                        codec = normalizeCodec(stream.codec),
+                        bitrate = stream.bitrate.coerceAtLeast(0),
+                        container = normalizeContainer(format.suffix))
                 }
-            logger.i {
-                "[Streams $id] mapped audio candidates (${audioStreams.size}):\n" +
-                    audioStreams.joinToString("\n") { "        ${it.describeForLog()}" }
+            logger.d {
+                "[Streams $id] mapped audio candidates (${audioStreams.size}): " +
+                    audioStreams.joinToString { it.describeForLog() }
             }
             VideoInfo(
                 id = id,
-                title = extractor.name,
-                url = extractor.url,
+                title = extractor.name.orEmpty(),
+                url = extractor.url.orEmpty(),
                 uploader = extractor.uploaderName,
                 durationMs = secondsToMs(extractor.length),
-                thumbnailUrl = extractor.thumbnails.first().url,
+                thumbnailUrl = extractor.thumbnails.firstOrNull()?.url.orEmpty(),
                 // fallback to video streams if no audio streams are available
                 audioStreams = audioStreams.ifEmpty {
                     logger.w {
-                        "[Streams $id] no audio streams; FALLING BACK TO ${videoStreams.size} VIDEO streams " +
-                            "(muxed video+audio, downloads will be video files):\n" +
-                            extractor.videoStreams.joinToString("\n") {
-                                "        itag=${it.itag} format=${it.format?.name} res=${it.resolution} " +
-                                    "codec=${it.codec} videoOnly=${it.isVideoOnly} isUrl=${it.isUrl}"
-                            }
+                        "[Streams $id] no audio streams; falling back to ${videoStreams.size} muxed video streams"
                     }
                     videoStreams
                 },

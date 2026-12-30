@@ -98,10 +98,16 @@ class CrossfadeService(
                     // Buffering/ready blips (libVLC reports them all the time while playing) must not
                     // restart the watch: that would drop a prepared tail. Only a real stop does.
                     when {
-                        jam || state !in RUNNING_STATES -> Mode.OFF
-                        else -> Mode(crossfadeDuration(s.crossfadeSeconds), s.smartTransitions && hints != null)
+                        jam || state !in RUNNING_STATES -> Mode.OFF to (jam || crossfadeDuration(s.crossfadeSeconds) == Duration.ZERO)
+                        else -> Mode(crossfadeDuration(s.crossfadeSeconds), s.smartTransitions && hints != null) to false
                     }
-                }.distinctUntilChanged().collectLatest { mode ->
+                }.distinctUntilChanged().collectLatest { (mode, cancelFadeNow) ->
+                    if (cancelFadeNow) {
+                        // Cancel lingering fadeJob immediately when Jam starts or crossfade is disabled;
+                        // brief IDLE blips during track loading are handled by STOP_GRACE inside runFade.
+                        fadeJob?.cancel()
+                        fadeJob = null
+                    }
                     when {
                         mode.fade > Duration.ZERO -> watch(support, mode.fade)
                         mode.smart && hints != null -> watchSilence(support, hints)
@@ -115,12 +121,17 @@ class CrossfadeService(
     private suspend fun watch(support: CrossfadeSupport, fade: Duration) {
         // A track whose fade was given up on (a seek past it, a tail that never started) just ends.
         var skippedUrl: String? = null
+        var lastCurrentUrl: String? = null
         while (scope.isActive) {
             if (fadeJob?.isActive == true) {
                 delay(IDLE_POLL)
                 continue
             }
             val current = audioPlayer.currentMediaItemFlow.value
+            if (current?.url != lastCurrentUrl) {
+                lastCurrentUrl = current?.url
+                skippedUrl = null
+            }
             val duration = audioPlayer.durationFlow.value.takeIf { it > Duration.ZERO } ?: current?.duration ?: Duration.ZERO
             val nextIndex = naturalNextIndex(audioPlayer.playlistFlow.value, current, audioPlayer.loopStateFlow.value)
             if (current == null || nextIndex == null || current.url == skippedUrl || !canCrossfade(duration, fade)) {
@@ -317,10 +328,9 @@ class CrossfadeService(
      */
     private suspend fun jumpToNext(current: MediaItem, planned: Pair<Int, MediaItem>): MediaItem? {
         if (audioPlayer.currentMediaItemFlow.value?.url != current.url) return null
-        val playlist = audioPlayer.playlistFlow.value
-        val (index, next) = resolveNext(current)
-            ?: planned.takeIf { playlist.getOrNull(it.first)?.url == it.second.url }
-            ?: return null
+        // Never fall back to `planned` if resolveNext returned null (e.g. Repeat One or loop-off
+        // on the last track was turned on while handing over).
+        val (index, next) = resolveNext(current) ?: return null
         log.d { "Crossfading into ${next.title}" }
         audioPlayer.jumpTo(index)
         return next
@@ -348,6 +358,7 @@ class CrossfadeService(
         var mainStarted = false
         val handedOverAt = TimeSource.Monotonic.markNow()
         var stoppedFor = Duration.ZERO
+        var pausedFor = Duration.ZERO
         try {
             withTimeoutOrNull(fade * 2 + FADE_TIMEOUT_SLACK) {
                 while (true) {
@@ -359,8 +370,15 @@ class CrossfadeService(
                     if (state == PlayerState.IDLE || state == PlayerState.COMPLETED) {
                         if (stoppedFor >= STOP_GRACE) break
                         stoppedFor += FAST_POLL // at least: each turn also waits for the player
+                        pausedFor = Duration.ZERO
+                    } else if (state == PlayerState.PAUSED) {
+                        // Long pauses must release the tail and clear Android's armed envelope.
+                        if (pausedFor >= PAUSE_GRACE) break
+                        pausedFor += FAST_POLL
+                        stoppedFor = Duration.ZERO
                     } else {
                         stoppedFor = Duration.ZERO
+                        pausedFor = Duration.ZERO
                     }
                     if (!tailDone) {
                         when {
@@ -415,8 +433,13 @@ class CrossfadeService(
      */
     private suspend fun watchSilence(support: CrossfadeSupport, hints: TransitionHints) {
         var handledUrl: String? = null
+        var lastCurrentUrl: String? = null
         while (scope.isActive) {
             val current = audioPlayer.currentMediaItemFlow.value
+            if (current?.url != lastCurrentUrl) {
+                lastCurrentUrl = current?.url
+                handledUrl = null
+            }
             val playlist = audioPlayer.playlistFlow.value
             val nextIndex = naturalNextIndex(playlist, current, audioPlayer.loopStateFlow.value)
             val next = nextIndex?.let(playlist::getOrNull)
@@ -451,6 +474,7 @@ class CrossfadeService(
     /** Moves on to [next] (if [cut], the music of [current] is over) and seeks past its leading silence. */
     private suspend fun skipSilence(current: MediaItem, next: MediaItem, nextIndex: Int, cut: Boolean, start: Duration) {
         if (cut) {
+            if (audioPlayer.currentMediaItemFlow.value?.url != current.url) return
             log.i { "Skipping the trailing silence of ${current.title} at ${formatPlaybackTime(audioPlayer.positionFlow.value)}" }
             audioPlayer.jumpTo(nextIndex)
         }
@@ -493,6 +517,7 @@ class CrossfadeService(
         val IDLE_POLL = 500.milliseconds
         val FAST_POLL = 25.milliseconds
         val STOP_GRACE = 750.milliseconds
+        val PAUSE_GRACE = 5.seconds
         val ABORT_FADE = 300.milliseconds
         val SEEK_TOLERANCE = 1.seconds
         val TAIL_START_TIMEOUT = 8.seconds

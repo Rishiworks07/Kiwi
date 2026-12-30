@@ -19,7 +19,7 @@ package org.spotube.spotube.core.server
 
 import org.spotube.plugin_interfaces.plugin_apis.metadata.track.MetadataTrack
 import org.spotube.spotube.core.paths.Paths
-import org.spotube.spotube.modules.settings.SettingsRepository
+import org.spotube.spotube.modules.settings.UserSettingsSource
 import io.ktor.http.ContentType
 import io.ktor.http.Headers
 import io.ktor.http.HeadersBuilder
@@ -56,7 +56,7 @@ data class CacheEntry(
 
 class CacheManager(
     private val paths: Paths,
-    private val settingsRepository: SettingsRepository) {
+    private val settingsRepository: UserSettingsSource) {
     private val fileSystem: FileSystem = FileSystem.SYSTEM
     private val cacheMutex: Mutex = Mutex()
     private val json: Json = Json { ignoreUnknownKeys = true }
@@ -137,9 +137,12 @@ class CacheManager(
             val filePath = resolveCacheDir() / entry.filename.toPath()
             if (!fileSystem.exists(filePath)) return@withLock null
             // A file that doesn't match its entry (cut off, overwritten) would make players wait for
-            // bytes that never come: treat it as not cached, the next download replaces it.
+            // bytes that never come: drop the stale entry so the next download replaces it cleanly.
             val size = fileSystem.metadataOrNull(filePath)?.size
-            if (size != null && size != entry.sizeBytes) return@withLock null
+            if (size != null && size != entry.sizeBytes) {
+                runCatching { writeCacheIndex(index.copy(entries = index.entries.filter { it.trackId != trackId })) }
+                return@withLock null
+            }
             // A stale SAF grant or a read-only custom folder must not prevent upstream playback.
             fileSystem.source(filePath).close()
             filePath to entry
@@ -193,6 +196,7 @@ class CacheManager(
             var totalSize = sorted.sumOf { it.sizeBytes }
             val limitBytes = limitMB * 1024 * 1024
 
+            var evicted = false
             while (totalSize > limitBytes && sorted.isNotEmpty()) {
                 val entry = sorted.removeFirst()
                 val filePath = cacheDir / entry.filename.toPath()
@@ -200,9 +204,12 @@ class CacheManager(
                     fileSystem.delete(filePath)
                 }
                 totalSize -= entry.sizeBytes
+                evicted = true
             }
 
-            writeCacheIndex(index.copy(entries = sorted))
+            if (evicted) {
+                writeCacheIndex(index.copy(entries = sorted))
+            }
         }
     }
 
@@ -218,7 +225,7 @@ class CacheManager(
             createdAtMs = kotlin.time.Clock.System.now().toEpochMilliseconds(),
             contentType = contentType)
         cacheMutex.withLock {
-            val index = readCacheIndex()
+            val index = readCacheIndexUnlocked()
             writeCacheIndex(CacheIndex(
                 entries = index.entries.filter { it.trackId != trackId } + entry
             ))
@@ -313,15 +320,25 @@ internal suspend fun streamFileRange(
 }
 
 internal fun parseRange(rangeHeader: String, fileSize: Long): Pair<Long, Long>? {
-    val match = Regex("""bytes=(\d*)-(\d*)""").find(rangeHeader) ?: return null
+    if (fileSize <= 0L) return null
+    val match = Regex("""bytes\s*=\s*(\d*)\s*-\s*(\d*)""", RegexOption.IGNORE_CASE).find(rangeHeader.trim())
+        ?: return null
     val startStr = match.groupValues[1]
     val endStr = match.groupValues[2]
     if (startStr.isEmpty() && endStr.isEmpty()) return null
 
-    val start = startStr.toLongOrNull() ?: 0L
-    val end = if (endStr.isNotEmpty()) endStr.toLongOrNull() ?: (fileSize - 1) else (fileSize - 1)
+    // Suffix byte range (RFC 9110): `bytes=-500` asks for the last 500 bytes.
+    if (startStr.isEmpty()) {
+        val suffixLength = endStr.toLongOrNull() ?: return null
+        if (suffixLength <= 0L) return null
+        val start = (fileSize - suffixLength).coerceAtLeast(0L)
+        return start to (fileSize - 1)
+    }
 
-    if (start >= fileSize || start > end) return null
+    val start = startStr.toLongOrNull() ?: return null
+    val end = if (endStr.isNotEmpty()) endStr.toLongOrNull() ?: return null else (fileSize - 1)
+
+    if (start < 0L || start >= fileSize || start > end) return null
     return start to end.coerceAtMost(fileSize - 1)
 }
 

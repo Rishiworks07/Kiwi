@@ -38,6 +38,7 @@ import kotlinx.serialization.json.Json
  */
 class HttpClientFactory : AutoCloseable {
     private val root = HttpClient {
+        configurePlatformHttpEngine()
         install(HttpTimeout) {
             connectTimeoutMillis = 15_000
             requestTimeoutMillis = 30_000

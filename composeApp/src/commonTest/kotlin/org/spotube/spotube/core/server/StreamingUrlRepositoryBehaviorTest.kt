@@ -705,4 +705,55 @@ class StreamingUrlRepositoryBehaviorTest {
         assertEquals(2, attempts)
         assertEquals("https://example.com/recovered.opus", secondResult?.url)
     }
+
+    @Test
+    fun `empty streams candidate is skipped and never persisted`() = runTest {
+        val h = Harness()
+        val t = track("t1")
+        val plugin = h.selectPlugin("pluginA")
+        plugin.audioAPI.onGetStreamsByTrack = {
+            listOf(basicSource("dead"), basicSource("alive"))
+        }
+        plugin.audioAPI.onGetStreamsOfAudioSource = { src ->
+            if (src.id == "dead") {
+                listOf(streamedSource("dead", emptyList()))
+            } else {
+                listOf(streamedSource("alive", listOf(stream("https://example.com/alive.opus"))))
+            }
+        }
+
+        val info = h.repository.resolveStreamInfo(t)
+
+        assertEquals("https://example.com/alive.opus", info?.url)
+        assertEquals("alive", h.matchedTracksRepository.rawEntryFor(t.id)?.source?.id)
+    }
+
+    @Test
+    fun `concurrent forceRefresh calls coalesce into a single plugin lookup`() = runTest {
+        val h = Harness()
+        val t = track("t1")
+        val plugin = h.selectPlugin("pluginA")
+        val started = kotlinx.coroutines.CompletableDeferred<Unit>()
+        val release = kotlinx.coroutines.CompletableDeferred<Unit>()
+        plugin.audioAPI.onGetStreamsByTrack = {
+            started.complete(Unit)
+            release.await()
+            listOf(streamedSource("src1", listOf(stream("https://example.com/fresh.opus"))))
+        }
+
+        var first: StreamInfo? = null
+        var second: StreamInfo? = null
+        val job1 = launch { first = h.repository.resolveStreamInfo(t, forceRefresh = true) }
+        started.await()
+        val job2 = launch { second = h.repository.resolveStreamInfo(t, forceRefresh = true) }
+        testScheduler.runCurrent()
+
+        release.complete(Unit)
+        job1.join()
+        job2.join()
+
+        assertEquals(1, plugin.audioAPI.getStreamsByTrackCallCount)
+        assertEquals("https://example.com/fresh.opus", first?.url)
+        assertEquals("https://example.com/fresh.opus", second?.url)
+    }
 }

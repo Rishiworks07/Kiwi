@@ -22,11 +22,14 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Intent
+import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.Process
 import android.util.Log
 import androidx.annotation.OptIn
 import androidx.core.app.NotificationCompat
+import androidx.core.app.ServiceCompat
+import androidx.media3.common.C
 import androidx.media3.common.MediaItem as Media3MediaItem
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
@@ -51,6 +54,7 @@ import org.spotube.spotube.core.audioplayer.QueueEntry
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.koin.core.component.KoinComponent
@@ -112,7 +116,16 @@ class PlaybackService : MediaLibraryService(), KoinComponent {
         // running in-process, just without the notification until the app is
         // foregrounded and the service can start properly.
         try {
-            startForeground(NOTIFICATION_ID, notification)
+            ServiceCompat.startForeground(
+                this,
+                NOTIFICATION_ID,
+                notification,
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK
+                } else {
+                    0
+                }
+            )
         } catch (e: Exception) {
             Log.w(TAG, "startForeground not allowed; continuing without notification", e)
         }
@@ -165,6 +178,7 @@ class PlaybackService : MediaLibraryService(), KoinComponent {
 
     override fun onDestroy() {
         Log.i(TAG, "onDestroy")
+        serviceScope.cancel()
         removeSession(librarySession)
         librarySession.release()
         super.onDestroy()
@@ -347,14 +361,18 @@ class PlaybackService : MediaLibraryService(), KoinComponent {
             serviceScope.launch {
                 try {
                     handlePlaybackRequest(mediaItems, startIndex, startPositionMs)
-                    val currentItems = buildCurrentMediaItemList()
-                    future.set(
-                        MediaSession.MediaItemsWithStartPosition(
-                            currentItems,
-                            startIndex,
-                            startPositionMs
-                        )
-                    )
+                    val result = withContext(Dispatchers.Main) {
+                        val count = audioPlayer.player.mediaItemCount
+                        val items = List(count) { i -> audioPlayer.player.getMediaItemAt(i) }
+                        val safeIndex = if (items.isEmpty()) {
+                            C.INDEX_UNSET
+                        } else {
+                            audioPlayer.player.currentMediaItemIndex.coerceIn(0, items.lastIndex)
+                        }
+                        val safePositionMs = if (startPositionMs == C.TIME_UNSET || startPositionMs < 0L) 0L else startPositionMs
+                        MediaSession.MediaItemsWithStartPosition(items, safeIndex, safePositionMs)
+                    }
+                    future.set(result)
                 } catch (e: Exception) {
                     Log.e(TAG, "onSetMediaItems failed", e)
                     future.setException(e)
@@ -383,7 +401,10 @@ class PlaybackService : MediaLibraryService(), KoinComponent {
                     if (entries.isNotEmpty()) {
                         audioPlayerQueue.addAllToQueue(entries)
                     }
-                    future.set(buildCurrentMediaItemList())
+                    // audioPlayerQueue.addAllToQueue already appended to exoPlayer and updated
+                    // AudioPlayer's maps; returning the full queue here caused Media3 to append
+                    // a second copy and desync indices.
+                    future.set(emptyList())
                 } catch (e: Exception) {
                     Log.e(TAG, "onAddMediaItems failed", e)
                     future.setException(e)
@@ -442,17 +463,6 @@ class PlaybackService : MediaLibraryService(), KoinComponent {
             audioPlayerQueue.load(entries, autoPlay = true, startPosition = startIndex)
         }
     }
-
-    private suspend fun buildCurrentMediaItemList(): List<Media3MediaItem> =
-        withContext(Dispatchers.Main) {
-            val count = audioPlayer.player.mediaItemCount
-            val items = mutableListOf<Media3MediaItem>()
-            for (i in 0 until count) {
-                val item = audioPlayer.player.getMediaItemAt(i)
-                items.add(item)
-            }
-            items
-        }
 
     companion object {
         private const val TAG = "PlaybackService"

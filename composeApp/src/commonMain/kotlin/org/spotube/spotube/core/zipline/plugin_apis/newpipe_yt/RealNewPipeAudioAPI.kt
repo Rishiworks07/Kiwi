@@ -27,9 +27,12 @@ import org.spotube.spotube.core.di.injectLogger
 import org.spotube.spotube.core.newpipe.NewPipeService
 import org.spotube.spotube.core.newpipe.SearchKind
 import org.spotube.spotube.core.newpipe.VideoSearchResult
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.withTimeoutOrNull
 import org.koin.core.component.KoinComponent
+import kotlin.time.Duration.Companion.seconds
 
 class RealNewPipeAudioAPI : AudioAPI, KoinComponent {
     private val logger by injectLogger<RealNewPipeAudioAPI>()
@@ -178,9 +181,32 @@ class RealNewPipeAudioAPI : AudioAPI, KoinComponent {
         return candidate?.takeIf { youtubeIDRegex.matches(it) }
     }
 
+    private fun Throwable.isTerminalSearchError(): Boolean =
+        generateSequence(this) { it.cause }.take(6).any { t ->
+            val type = t::class.simpleName.orEmpty().lowercase()
+            val msg = t.message.orEmpty().lowercase()
+            "recaptcha" in type ||
+                "unknownhost" in type ||
+                "connectexception" in type ||
+                "noroutetohost" in type ||
+                "sockettimeout" in type ||
+                "429" in msg ||
+                "too many requests" in msg ||
+                "sign in to confirm" in msg ||
+                "not a bot" in msg ||
+                "unable to resolve host" in msg ||
+                "network is unreachable" in msg
+        }
+
+    private fun isYouTubeUri(uri: String?): Boolean {
+        if (uri.isNullOrBlank()) return false
+        val lower = uri.lowercase()
+        return "youtube.com" in lower || "youtu.be" in lower
+    }
+
     override suspend fun getStreamsByTrack(track: MetadataTrack): List<AudioSource> {
-        val directVideoId = track.id.takeIf { youtubeIDRegex.matches(it) }
-            ?: track.externalUri?.let(::extractYouTubeVideoId)
+        val directVideoId = track.externalUri?.let(::extractYouTubeVideoId)
+            ?: track.id.takeIf { youtubeIDRegex.matches(it) && (track.externalUri.isNullOrBlank() || isYouTubeUri(track.externalUri)) }
 
         logger.i {
             "Searching streams for track(${track.id}): ${track.title} by ${
@@ -193,11 +219,11 @@ class RealNewPipeAudioAPI : AudioAPI, KoinComponent {
             logger.i { "Track has YouTube ID ($directVideoId), fetching video info directly" }
             val direct = runCatching { newPipeService.getVideoInfo(directVideoId) }
                 .onFailure {
-                    if (it is kotlinx.coroutines.CancellationException) throw it
+                    if (it is CancellationException) throw it
                     logger.w(it) { "Direct YouTube lookup failed for $directVideoId; falling back to search" }
                 }
                 .getOrNull()
-            if (direct != null) {
+            if (direct != null && direct.audioStreams.isNotEmpty()) {
                 return listOf(
                     AudioSource.Streamed(
                         id = direct.id,
@@ -219,63 +245,86 @@ class RealNewPipeAudioAPI : AudioAPI, KoinComponent {
             }
         }
 
-        logger.i { "No YouTube ID or URL found, performing search with track metadata" }
-
-        logger.i {
+        logger.d {
             "[Search] input track id=${track.id} title='${track.title}' artists=${track.artists.map { it.name }} " +
                 "album='${track.album?.title}' durationMs=${track.durationMs} trackIsrc=${track.isrcCode} " +
                 "externalUri=${track.externalUri}"
         }
-        val rawIsrc = track.isrcCode ?: isrcProvider.auto(track)
-        val isrcCode = rawIsrc
+        val trackIsrc = track.isrcCode
             ?.trim()?.uppercase()?.replace("-", "")
             ?.takeIf { isrcRegex.matches(it) }
-        logger.i {
-            "[Search] isrc raw=$rawIsrc (from ${if (track.isrcCode != null) "track" else "providers"}) " +
-                "validated=$isrcCode"
-        }
 
         val artistText = track.artists.joinToString(" ") { it.name }.trim()
         val firstArtist = track.artists.firstOrNull()?.name?.trim().orEmpty()
         val plainTitle = track.title.replace(Regex("[(\\[].*?[)\\]]"), " ").replace(Regex("\\s+"), " ").trim()
 
-        // Ordered from most to least trusted. The ISRC is only a hint: a text search for it on
-        // YouTube Music often returns unrelated songs, so every step is scored against the track
-        // and the next step runs until one result clears [confidentMatch].
-        val plan = buildList {
-            if (isrcCode != null) add("isrc" to (isrcCode to SearchKind.SONGS))
+        // Ordered fast-first: direct YouTube metadata searches resolve ~95% of songs without
+        // blocking on third-party ISRC APIs. If the track already carries an ISRC, use it first;
+        // otherwise only ask ISRC providers (capped at 4 s) if the initial searches miss.
+        val initialPlan = buildList {
+            if (trackIsrc != null) add("isrc" to (trackIsrc to SearchKind.SONGS))
             add("songs: title+artist" to ("${track.title} $artistText".trim() to SearchKind.SONGS))
             if (plainTitle.isNotEmpty() && firstArtist.isNotEmpty() && plainTitle != track.title) {
                 add("songs: plain title+first artist" to ("$plainTitle $firstArtist" to SearchKind.SONGS))
             }
-            add("videos: title+artist" to ("${track.title} $artistText".trim() to SearchKind.VIDEOS))
-            add("songs: title only" to (plainTitle.ifEmpty { track.title } to SearchKind.SONGS))
         }
 
         val sources = linkedMapOf<String, AudioSource.Basic>()
         val searched = mutableSetOf<Pair<String, SearchKind>>()
-        // Results of the text searches in YouTube's relevance order, used if nothing scores well
         val textSearchResults = linkedMapOf<String, AudioSource.Basic>()
-        for ((stage, request) in plan) {
-            currentCoroutineContext().ensureActive()
-            if (sources.values.any { it.confidence >= confidentMatch }) break
-            if (!searched.add(request)) continue
+        var hitTerminalError = false
+
+        suspend fun runStage(stage: String, request: Pair<String, SearchKind>) {
+            if (hitTerminalError || sources.values.any { it.confidence >= confidentMatch }) return
+            if (!searched.add(request)) return
             val (query, kind) = request
-            val raw = runCatching { newPipeService.searchVideos(query, kind) }
-                .onFailure {
-                    if (it is kotlinx.coroutines.CancellationException) throw it
-                    logger.w(it) { "[Search] stage '$stage' failed for query '$query' ($kind)" }
-                }.getOrDefault(emptyList())
-            logger.i { "[Search] stage '$stage' query='$query' kind=$kind -> ${raw.size} results: $raw" }
+            val rawResult = runCatching { newPipeService.searchVideos(query, kind) }
+            val err = rawResult.exceptionOrNull()
+            if (err is CancellationException) throw err
+            if (err != null) {
+                logger.w(err) { "[Search] stage '$stage' failed for query '$query' ($kind)" }
+                if (err.isTerminalSearchError()) {
+                    hitTerminalError = true
+                }
+                return
+            }
+            val raw = rawResult.getOrDefault(emptyList())
             val scored = raw.map { transformVideo(track, it) }
-            logger.i {
-                "[Search] stage '$stage' best confidence=${scored.maxOfOrNull { it.confidence }} " +
-                    "(need >= $confidentMatch to stop)"
+            logger.d {
+                "[Search] stage '$stage' query='$query' kind=$kind -> ${raw.size} results, " +
+                    "best=${scored.maxOfOrNull { it.confidence }}"
             }
             if (stage != "isrc") scored.forEach { if (it.id !in textSearchResults) textSearchResults[it.id] = it }
             scored.forEach { s ->
                 val existing = sources[s.id]
                 if (existing == null || existing.confidence < s.confidence) sources[s.id] = s
+            }
+        }
+
+        for ((stage, request) in initialPlan) {
+            currentCoroutineContext().ensureActive()
+            runStage(stage, request)
+            if (hitTerminalError || sources.values.any { it.confidence >= confidentMatch }) break
+        }
+
+        if (!hitTerminalError && sources.values.none { it.confidence >= confidentMatch }) {
+            if (trackIsrc == null) {
+                val lookedUpIsrc = withTimeoutOrNull(4.seconds) { isrcProvider.auto(track) }
+                    ?.trim()?.uppercase()?.replace("-", "")
+                    ?.takeIf { isrcRegex.matches(it) }
+                if (lookedUpIsrc != null) {
+                    currentCoroutineContext().ensureActive()
+                    runStage("isrc", lookedUpIsrc to SearchKind.SONGS)
+                }
+            }
+            val fallbackPlan = listOf(
+                "videos: title+artist" to ("${track.title} $artistText".trim() to SearchKind.VIDEOS),
+                "songs: title only" to (plainTitle.ifEmpty { track.title } to SearchKind.SONGS)
+            )
+            for ((stage, request) in fallbackPlan) {
+                currentCoroutineContext().ensureActive()
+                runStage(stage, request)
+                if (hitTerminalError || sources.values.any { it.confidence >= confidentMatch }) break
             }
         }
 
@@ -312,9 +361,16 @@ class RealNewPipeAudioAPI : AudioAPI, KoinComponent {
         if (trimmed.isEmpty()) return emptyList()
         val results = linkedMapOf<String, AudioSource.Basic>()
         for (kind in listOf(SearchKind.SONGS, SearchKind.VIDEOS)) {
-            val found = runCatching { newPipeService.searchVideos(trimmed, kind) }
-                .onFailure { if (it is kotlinx.coroutines.CancellationException) throw it }
-                .getOrDefault(emptyList())
+            currentCoroutineContext().ensureActive()
+            val foundResult = runCatching { newPipeService.searchVideos(trimmed, kind) }
+            val err = foundResult.exceptionOrNull()
+            if (err is CancellationException) throw err
+            if (err != null) {
+                logger.w(err) { "[Search] failed for query '$trimmed' ($kind)" }
+                if (err.isTerminalSearchError()) break
+                continue
+            }
+            val found = foundResult.getOrDefault(emptyList())
             for (video in found) {
                 if (video.id in results) continue
                 results[video.id] = AudioSource.Basic(

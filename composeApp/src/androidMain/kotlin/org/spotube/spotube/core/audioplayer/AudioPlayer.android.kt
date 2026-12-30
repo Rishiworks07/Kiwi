@@ -55,6 +55,7 @@ import org.spotube.spotube.core.audioplayer.crossfade.crossfadeOutGain
 import org.spotube.spotube.core.audioplayer.equalizer.EqualizerCurve
 import org.spotube.spotube.media.PlaybackService
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
@@ -109,12 +110,16 @@ actual class AudioPlayer actual constructor(context: Any) : AudioPlayerInterface
     private fun outputVolume(): Float =
         (userVolume * if (isDucked) DUCK_VOLUME_MULTIPLIER else 1f).coerceIn(0f, 1f)
 
+    private var activeTailPlayer: ExoTailPlayer? = null
+
     private fun applyVolume() {
         appliedVolume = outputVolume()
         exoPlayer.volume = appliedVolume
+        activeTailPlayer?.updateVolume(appliedVolume)
     }
     private var isDucked: Boolean = false
     private var pausedByTransientFocusLoss: Boolean = false
+    private var hasAudioFocus: Boolean = false
     private var audioFocusRequest: AudioFocusRequest? = null
 
     private val audioFocusChangeListener = AudioManager.OnAudioFocusChangeListener { focusChange ->
@@ -122,6 +127,7 @@ actual class AudioPlayer actual constructor(context: Any) : AudioPlayerInterface
             if (disposed) return@launch
             when (focusChange) {
                 AudioManager.AUDIOFOCUS_GAIN -> {
+                    hasAudioFocus = true
                     isDucked = false
                     applyVolume()
                     if (pausedByTransientFocusLoss) {
@@ -130,18 +136,20 @@ actual class AudioPlayer actual constructor(context: Any) : AudioPlayerInterface
                     }
                 }
                 AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK -> {
-                    if (exoPlayer.isPlaying) {
+                    if (exoPlayer.playWhenReady) {
                         isDucked = true
                         applyVolume()
                     }
                 }
                 AudioManager.AUDIOFOCUS_LOSS_TRANSIENT -> {
-                    if (exoPlayer.isPlaying) {
+                    hasAudioFocus = false
+                    if (exoPlayer.playWhenReady) {
                         pausedByTransientFocusLoss = true
                         exoPlayer.pause()
                     }
                 }
                 AudioManager.AUDIOFOCUS_LOSS -> {
+                    hasAudioFocus = false
                     pausedByTransientFocusLoss = false
                     isDucked = false
                     applyVolume()
@@ -150,6 +158,8 @@ actual class AudioPlayer actual constructor(context: Any) : AudioPlayerInterface
             }
         }
     }
+
+    private fun ensureAudioFocus(): Boolean = hasAudioFocus || requestAudioFocus()
 
     private fun requestAudioFocus(): Boolean {
         val result = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
@@ -173,10 +183,13 @@ actual class AudioPlayer actual constructor(context: Any) : AudioPlayerInterface
                 AudioManager.AUDIOFOCUS_GAIN
             )
         }
-        return result == AudioManager.AUDIOFOCUS_REQUEST_GRANTED
+        val granted = result == AudioManager.AUDIOFOCUS_REQUEST_GRANTED
+        hasAudioFocus = granted
+        return granted
     }
 
     private fun abandonAudioFocus() {
+        hasAudioFocus = false
         isDucked = false
         pausedByTransientFocusLoss = false
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
@@ -249,10 +262,10 @@ actual class AudioPlayer actual constructor(context: Any) : AudioPlayerInterface
 
     @OptIn(UnstableApi::class)
     private val httpDataSourceFactory = DefaultHttpDataSource.Factory()
-        .setConnectTimeoutMs(10_000)
-        // Local stream proxy may resolve metadata/ISRC/NewPipe before returning headers;
+        .setConnectTimeoutMs(12_000)
+        // Local stream proxy may resolve metadata/NewPipe before returning headers;
         // Media3's 8 s default read timeout trips premature errors on slow networks.
-        .setReadTimeoutMs(20_000)
+        .setReadTimeoutMs(25_000)
         .setAllowCrossProtocolRedirects(true)
 
     @OptIn(UnstableApi::class)
@@ -261,10 +274,11 @@ actual class AudioPlayer actual constructor(context: Any) : AudioPlayerInterface
         .setLoadControl(
             DefaultLoadControl.Builder()
                 .setBufferDurationsMs(
-                    /* minBufferMs = */ 15_000,
+                    /* minBufferMs = */ 10_000,
                     /* maxBufferMs = */ 60_000,
-                    /* bufferForPlaybackMs = */ 2_000,
-                    /* bufferForPlaybackAfterRebufferMs = */ 4_000,
+                    // Start playback quickly on slow connections while keeping a steady cushion.
+                    /* bufferForPlaybackMs = */ 750,
+                    /* bufferForPlaybackAfterRebufferMs = */ 2_000,
                 )
                 .build()
         )
@@ -356,7 +370,20 @@ actual class AudioPlayer actual constructor(context: Any) : AudioPlayerInterface
             }
 
             override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
-                syncPlayWhenReady(playWhenReady)
+                // Keep audio focus consistent even when external MediaSession controllers
+                // (notification, lock screen, headset, Android Auto) call exoPlayer.play()/pause().
+                if (playWhenReady && reason == Player.PLAY_WHEN_READY_CHANGE_REASON_USER_REQUEST && !hasAudioFocus) {
+                    if (ensureAudioFocus()) {
+                        isDucked = false
+                        pausedByTransientFocusLoss = false
+                        applyVolume()
+                    } else {
+                        exoPlayer.playWhenReady = false
+                    }
+                } else if (!playWhenReady && reason == Player.PLAY_WHEN_READY_CHANGE_REASON_USER_REQUEST) {
+                    pausedByTransientFocusLoss = false
+                }
+                syncPlayWhenReady(exoPlayer.playWhenReady)
             }
 
             override fun onMediaItemTransition(mediaItem: androidx.media3.common.MediaItem?, reason: Int) {
@@ -409,8 +436,10 @@ actual class AudioPlayer actual constructor(context: Any) : AudioPlayerInterface
 
     private fun syncPlaybackState(playbackState: Int) {
         if (playbackState == Player.STATE_ENDED && lastPlaybackState != Player.STATE_ENDED) {
-            _completion.tryEmit(Unit)
+            // Emit COMPLETED state before completion signal so collectors checking
+            // playerStateFlow.value == PlayerState.COMPLETED never race.
             _playerState.tryEmit(PlayerState.COMPLETED)
+            _completion.tryEmit(Unit)
         }
         lastPlaybackState = playbackState
         if (playbackState != Player.STATE_ENDED) {
@@ -421,6 +450,7 @@ actual class AudioPlayer actual constructor(context: Any) : AudioPlayerInterface
     private fun syncPlayWhenReady(playWhenReady: Boolean) {
         val state = when {
             exoPlayer.playbackState == Player.STATE_IDLE -> PlayerState.IDLE
+            exoPlayer.playbackState == Player.STATE_ENDED -> PlayerState.COMPLETED
             exoPlayer.playbackState == Player.STATE_BUFFERING -> PlayerState.BUFFERING
             playWhenReady -> PlayerState.PLAYING
             else -> PlayerState.PAUSED
@@ -438,9 +468,17 @@ actual class AudioPlayer actual constructor(context: Any) : AudioPlayerInterface
     internal val player: ExoPlayer get() = exoPlayer
 
     private fun MediaItem.toExoMediaItem(): androidx.media3.common.MediaItem {
+        val mimeType = when (protocol) {
+            org.spotube.plugin_interfaces.plugin_apis.audio.StreamProtocol.HLS -> androidx.media3.common.MimeTypes.APPLICATION_M3U8
+            org.spotube.plugin_interfaces.plugin_apis.audio.StreamProtocol.DASH -> androidx.media3.common.MimeTypes.APPLICATION_MPD
+            else -> null
+        }
         return androidx.media3.common.MediaItem.Builder()
             .setMediaId(url)
             .setUri(url)
+            .apply {
+                if (mimeType != null) setMimeType(mimeType)
+            }
             .setMediaMetadata(
                 MediaMetadata.Builder()
                     .setTitle(title)
@@ -472,7 +510,7 @@ actual class AudioPlayer actual constructor(context: Any) : AudioPlayerInterface
                 exoPlayer.seekTo(targetIndex, 0L)
                 exoPlayer.prepare()
             }
-            if (requestAudioFocus()) {
+            if (ensureAudioFocus()) {
                 isDucked = false
                 pausedByTransientFocusLoss = false
                 applyVolume()
@@ -593,10 +631,11 @@ actual class AudioPlayer actual constructor(context: Any) : AudioPlayerInterface
             val safeIndex = startPosition.coerceIn(0, exoItems.lastIndex)
 
             exoPlayer.setMediaItems(exoItems, safeIndex, 0L)
+            _currentMediaItem.tryEmit(playlist[safeIndex])
             exoPlayer.prepare()
 
             if (autoPlay) {
-                if (requestAudioFocus()) {
+                if (ensureAudioFocus()) {
                     ensureServiceStarted()
                     isDucked = false
                     pausedByTransientFocusLoss = false
@@ -606,9 +645,10 @@ actual class AudioPlayer actual constructor(context: Any) : AudioPlayerInterface
                     exoPlayer.playWhenReady = false
                     _playerState.tryEmit(PlayerState.PAUSED)
                 }
+            } else {
+                exoPlayer.playWhenReady = false
+                _playerState.tryEmit(PlayerState.PAUSED)
             }
-
-            _currentMediaItem.tryEmit(playlist[safeIndex])
         }
     }
 
@@ -619,7 +659,7 @@ actual class AudioPlayer actual constructor(context: Any) : AudioPlayerInterface
     ) {
         exoPlayer.seekTo(startIndex, 0L)
         exoPlayer.prepare()
-        if (resumePlayback && requestAudioFocus()) {
+        if (resumePlayback && ensureAudioFocus()) {
             ensureServiceStarted()
             isDucked = false
             pausedByTransientFocusLoss = false
@@ -636,15 +676,16 @@ actual class AudioPlayer actual constructor(context: Any) : AudioPlayerInterface
         withContext(Dispatchers.Main) {
             val wasEmpty = currentPlaylist.isEmpty()
             val wasEnded = exoPlayer.playbackState == Player.STATE_ENDED
-            val shouldResume = wasEnded && exoPlayer.playWhenReady
             currentPlaylist.add(mediaItem)
             originalPlaylist.add(mediaItem)
             val targetIndex = currentPlaylist.lastIndex
             urlIndexMap[mediaItem.url] = targetIndex
             _playlist.tryEmit(currentPlaylist.toList())
             exoPlayer.addMediaItem(mediaItem.toExoMediaItem())
+            // Never auto-play just because the user added a song to an ended queue;
+            // endless playback calls resumeAtIndex(..., autoPlay = true) explicitly.
             if (wasEmpty || wasEnded) {
-                prepareQueuedStart(targetIndex, mediaItem, resumePlayback = shouldResume)
+                prepareQueuedStart(targetIndex, mediaItem, resumePlayback = false)
             }
         }
     }
@@ -653,7 +694,6 @@ actual class AudioPlayer actual constructor(context: Any) : AudioPlayerInterface
         withContext(Dispatchers.Main) {
             val wasEmpty = currentPlaylist.isEmpty()
             val wasEnded = exoPlayer.playbackState == Player.STATE_ENDED
-            val shouldResume = wasEnded && exoPlayer.playWhenReady
             val currentIndex = if (wasEmpty) -1 else exoPlayer.currentMediaItemIndex
             val insertIndex = (currentIndex + 1).coerceIn(0, currentPlaylist.size)
 
@@ -662,26 +702,27 @@ actual class AudioPlayer actual constructor(context: Any) : AudioPlayerInterface
             originalPlaylist.add((origCurrent + 1).coerceIn(0, originalPlaylist.size), mediaItem)
             urlIndexMap.clear()
             currentPlaylist.forEachIndexed { index, item ->
-                urlIndexMap[item.url] = index
+                urlIndexMap.putIfAbsent(item.url, index)
             }
             _playlist.tryEmit(currentPlaylist.toList())
 
             exoPlayer.addMediaItem(insertIndex, mediaItem.toExoMediaItem())
             if (wasEmpty || wasEnded) {
-                prepareQueuedStart(insertIndex, mediaItem, resumePlayback = shouldResume)
+                prepareQueuedStart(insertIndex, mediaItem, resumePlayback = false)
             }
         }
     }
 
     actual override suspend fun removeMediaItem(mediaItem: MediaItem) {
         withContext(Dispatchers.Main) {
-            val index = urlIndexMap[mediaItem.url] ?: return@withContext
+            val index = currentPlaylist.indexOfFirst { it.url == mediaItem.url }
+            if (index < 0) return@withContext
             currentPlaylist.removeAt(index)
             val origIndex = originalPlaylist.indexOfFirst { it.url == mediaItem.url }
             if (origIndex >= 0) originalPlaylist.removeAt(origIndex)
             urlIndexMap.clear()
             currentPlaylist.forEachIndexed { i, item ->
-                urlIndexMap[item.url] = i
+                urlIndexMap.putIfAbsent(item.url, i)
             }
             _playlist.tryEmit(currentPlaylist.toList())
             exoPlayer.removeMediaItem(index)
@@ -699,7 +740,7 @@ actual class AudioPlayer actual constructor(context: Any) : AudioPlayerInterface
             }
             urlIndexMap.clear()
             currentPlaylist.forEachIndexed { i, it ->
-                urlIndexMap[it.url] = i
+                urlIndexMap.putIfAbsent(it.url, i)
             }
             _playlist.tryEmit(currentPlaylist.toList())
 
@@ -710,12 +751,18 @@ actual class AudioPlayer actual constructor(context: Any) : AudioPlayerInterface
     actual override suspend fun skipToNext() {
         withContext(Dispatchers.Main) {
             exoPlayer.seekToNextMediaItem()
+            if (exoPlayer.playbackState == Player.STATE_IDLE || exoPlayer.playbackState == Player.STATE_ENDED) {
+                exoPlayer.prepare()
+            }
         }
     }
 
     actual override suspend fun skipToPrevious() {
         withContext(Dispatchers.Main) {
             exoPlayer.seekToPreviousMediaItem()
+            if (exoPlayer.playbackState == Player.STATE_IDLE || exoPlayer.playbackState == Player.STATE_ENDED) {
+                exoPlayer.prepare()
+            }
         }
     }
 
@@ -791,6 +838,7 @@ actual class AudioPlayer actual constructor(context: Any) : AudioPlayerInterface
                 !disposed &&
                     exoPlayer.currentMediaItemIndex == mainIndex &&
                     exoPlayer.currentMediaItem?.mediaId == mainMediaId &&
+                    exoPlayer.repeatMode != Player.REPEAT_MODE_ONE &&
                     exoPlayer.isPlaying
             }
             suspend fun mainPositionMs(): Long = withContext(Dispatchers.Main) { exoPlayer.currentPosition }
@@ -828,8 +876,11 @@ actual class AudioPlayer actual constructor(context: Any) : AudioPlayerInterface
             // ExoPlayer's position settles once the audio output reports timestamps (~0.5 s after starting).
             delay(TAIL_SETTLE)
             var offsetMs = measureOffset() ?: return false
-            // Started too early when ahead: next time, start it that much later.
-            tailStartLatencyMs = (tailStartLatencyMs - offsetMs).coerceIn(0L, MAX_START_LATENCY_MS)
+            // Only learn start-up latency when offset is within a plausible startup window so a
+            // slow seek/network stall doesn't poison the learned value to MAX_START_LATENCY_MS.
+            if (offsetMs in -MAX_START_LATENCY_MS..MAX_START_LATENCY_MS) {
+                tailStartLatencyMs = (tailStartLatencyMs - offsetMs).coerceIn(0L, MAX_START_LATENCY_MS)
+            }
 
             // 2. Close what's left by running the silent tail a little slower (ahead) or faster (behind).
             var corrections = 0
@@ -895,6 +946,7 @@ actual class AudioPlayer actual constructor(context: Any) : AudioPlayerInterface
         @OptIn(UnstableApi::class)
         override suspend fun newTailPlayer(): CrossfadeTailPlayer = withContext(Dispatchers.Main) {
             ExoTailPlayer(equalizerProcessor.curve, exoPlayer.playbackParameters.speed, equalizerProcessor.trackGain)
+                .also { activeTailPlayer = it }
         }
     }
 
@@ -922,6 +974,7 @@ actual class AudioPlayer actual constructor(context: Any) : AudioPlayerInterface
                     .setAudioProcessors(arrayOf(equalizer))
                     .build()
             })
+            .setMediaSourceFactory(DefaultMediaSourceFactory(appContext).setDataSourceFactory(httpDataSourceFactory))
             .setAudioAttributes(
                 AudioAttributes.Builder()
                     .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)
@@ -935,6 +988,10 @@ actual class AudioPlayer actual constructor(context: Any) : AudioPlayerInterface
                 it.setPreferredAudioDevice(androidOutputs.preferredDevice)
             }
         private var released = false
+
+        fun updateVolume(volume: Float) {
+            if (!released) player.volume = volume
+        }
 
         /** Ready at the start position but never played yet: it stays silent until [resume]. */
         private var parked = true
@@ -955,8 +1012,14 @@ actual class AudioPlayer actual constructor(context: Any) : AudioPlayerInterface
             withContext(Dispatchers.Main) { if (!released) player.seekTo(positionMs) }
             return withTimeoutOrNull(TAIL_START_TIMEOUT) {
                 // seekTo reports BUFFERING at once (until the new position can play), so READY means it's there.
-                while (withContext(Dispatchers.Main) { !released && player.playbackState != Player.STATE_READY }) {
-                    if (isFinished()) return@withTimeoutOrNull false
+                while (true) {
+                    val state = withContext(Dispatchers.Main) {
+                        if (released) null else player.playbackState
+                    } ?: return@withTimeoutOrNull false
+                    if (state == Player.STATE_READY) break
+                    if (state == Player.STATE_ENDED || withContext(Dispatchers.Main) { player.playerError != null }) {
+                        return@withTimeoutOrNull false
+                    }
                     delay(FAST_SYNC_POLL)
                 }
                 true
@@ -1001,6 +1064,7 @@ actual class AudioPlayer actual constructor(context: Any) : AudioPlayerInterface
         override fun release() {
             if (released) return
             released = true
+            if (activeTailPlayer === this) activeTailPlayer = null
             scope.launch { player.release() }
         }
     }
@@ -1011,7 +1075,12 @@ actual class AudioPlayer actual constructor(context: Any) : AudioPlayerInterface
         disposed = true
         abandonAudioFocus()
         androidOutputs.close()
-        exoPlayer.release()
+        if (android.os.Looper.myLooper() == android.os.Looper.getMainLooper()) {
+            exoPlayer.release()
+        } else {
+            mainHandler.post { exoPlayer.release() }
+        }
+        scope.cancel()
         currentPlaylist.clear()
         originalPlaylist.clear()
         urlIndexMap.clear()

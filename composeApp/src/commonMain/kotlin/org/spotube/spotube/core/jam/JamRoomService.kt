@@ -592,9 +592,10 @@ class JamRoomService(
     // ---------- Guest ----------
 
     private suspend fun runGuest() {
-        // Guests follow the host's order through anchors; a local shuffle would only
-        // make auto-advance pick a different track for a moment.
+        // Guests follow the host's order through anchors; local shuffle or repeat-one would
+        // split them from the host on auto-advance.
         runCatching { audioPlayer.shuffle(false) }
+        runCatching { audioPlayer.loop(org.spotube.spotube.core.audioplayer.LoopState.NONE) }
         audioPlayerQueue.setEndlessPlaybackSuppressed(true)
         corrector.reset()
         // The host's recordings first, so the queue's first load already uses them.

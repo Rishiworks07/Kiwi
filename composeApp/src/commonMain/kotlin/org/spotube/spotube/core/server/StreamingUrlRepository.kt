@@ -34,14 +34,18 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Deferred
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.isActive
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.yield
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeoutOrNull
 import org.koin.core.component.KoinComponent
 import kotlin.math.abs
 import kotlin.time.Clock
+import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
 
 data class CachedStreamUrl(
@@ -84,7 +88,7 @@ class StreamingUrlRepository(
     private val audioPlayerQueue: AudioPlayerQueue,
     private val matchedTracksRepository: TrackSourceRepository,
     private val settingsRepository: UserSettingsSource,
-    private val streamUrlCacheTtlMs: Long = 30.seconds.inWholeMilliseconds) : KoinComponent {
+    private val streamUrlCacheTtlMs: Long = 10.minutes.inWholeMilliseconds) : KoinComponent {
 
     private val logger by injectLogger<StreamingUrlRepository>()
     private val streamUrlCacheMutex = Mutex()
@@ -163,24 +167,32 @@ class StreamingUrlRepository(
                 .also { logSelection(trackId, origin, candidates, preferredFormat, preferredQuality, it) }
         }
 
-        if (useUrlCache && !forceRefresh) {
-            getCachedStreamUrl(trackId, preferredFormat, preferredQuality, audioPlugin.pluginId)?.let { cached ->
-                logger.i {
-                    "[Resolve $trackId] cache hit: codec=${cached.codec} container=${cached.container} " +
-                        "protocol=${cached.protocol} ${urlSummary(cached.url)}"
+        if (useUrlCache) {
+            if (!forceRefresh) {
+                getCachedStreamUrl(trackId, preferredFormat, preferredQuality, audioPlugin.pluginId)?.let { cached ->
+                    logger.i {
+                        "[Resolve $trackId] cache hit: codec=${cached.codec} container=${cached.container} " +
+                            "protocol=${cached.protocol} ${urlSummary(cached.url)}"
+                    }
+                    return cached
                 }
-                return cached
             }
-            val flightKey = "$trackId|${audioPlugin.pluginId}|${preferredFormat.codec}/${preferredFormat.container}|$preferredQuality"
+            val baseKey = "$trackId|${audioPlugin.pluginId}|${preferredFormat.codec}/${preferredFormat.container}|$preferredQuality"
+            // Forced refreshes share their own in-flight slot so concurrent 403/429s trigger one
+            // refresh without waiting on a dying non-refresh resolution.
+            val flightKey = if (forceRefresh) "$baseKey|refresh" else baseKey
             while (true) {
                 val existing: Deferred<StreamInfo?>?
                 val mine: CompletableDeferred<StreamInfo?>?
                 inFlightMutex.withLock {
                     val running = inFlightResolutions[flightKey]
-                    if (running != null) {
+                    if (running != null && !running.isCancelled) {
                         existing = running
                         mine = null
                     } else {
+                        if (running != null && running.isCancelled) {
+                            inFlightResolutions.remove(flightKey)
+                        }
                         val created = CompletableDeferred<StreamInfo?>()
                         inFlightResolutions[flightKey] = created
                         existing = null
@@ -192,14 +204,22 @@ class StreamingUrlRepository(
                         return existing.await()
                     } catch (e: CancellationException) {
                         // A different owner was cancelled (e.g. skip-away then skip-back);
-                        // retry cleanly if this caller is still active.
+                        // evict the cancelled slot and yield before retrying if still active.
                         if (!currentCoroutineContext().isActive) throw e
+                        withContext(NonCancellable) {
+                            inFlightMutex.withLock {
+                                if (inFlightResolutions[flightKey] === existing) {
+                                    inFlightResolutions.remove(flightKey)
+                                }
+                            }
+                        }
+                        yield()
                         continue
                     }
                 }
                 return try {
                     val info = resolveStreamInfoUncached(
-                        track, audioPlugin, preferredFormat, preferredQuality, useUrlCache, forceRefresh = false, request = request
+                        track, audioPlugin, preferredFormat, preferredQuality, useUrlCache, forceRefresh = forceRefresh, request = request
                     )
                     mine!!.complete(info)
                     info
@@ -207,9 +227,11 @@ class StreamingUrlRepository(
                     mine!!.completeExceptionally(e)
                     throw e
                 } finally {
-                    inFlightMutex.withLock {
-                        if (inFlightResolutions[flightKey] === mine) {
-                            inFlightResolutions.remove(flightKey)
+                    withContext(NonCancellable) {
+                        inFlightMutex.withLock {
+                            if (inFlightResolutions[flightKey] === mine) {
+                                inFlightResolutions.remove(flightKey)
+                            }
                         }
                     }
                 }
@@ -303,16 +325,28 @@ class StreamingUrlRepository(
                 sources.firstNotNullOfOrNull { src ->
                     when (src) {
                         is AudioSource.Streamed -> {
-                            if (src.confidence >= MIN_PERSIST_MATCH_CONFIDENCE) {
-                                matchedTracksRepository.saveTrackSource(track, src.toBasic(), audioPlugin.pluginId)
+                            val playable = src.takeIf { it.streams.isNotEmpty() } ?: return@firstNotNullOfOrNull null
+                            if (playable.confidence >= MIN_PERSIST_MATCH_CONFIDENCE) {
+                                runCatching {
+                                    matchedTracksRepository.saveTrackSource(track, playable.toBasic(), audioPlugin.pluginId)
+                                }.onFailure { error ->
+                                    if (error is CancellationException) throw error
+                                    logger.w(error) { "Failed to persist matched source for track $trackId" }
+                                }
                             }
-                            src
+                            playable
                         }
 
                         is AudioSource.Basic -> {
-                            val resolved = audioAPI.getStreamsOfAudioSource(src).firstOrNull()
+                            val resolved = audioAPI.getStreamsOfAudioSource(src)
+                                .firstOrNull { it.streams.isNotEmpty() }
                             if (resolved != null && src.confidence >= MIN_PERSIST_MATCH_CONFIDENCE) {
-                                matchedTracksRepository.saveTrackSource(track, src, audioPlugin.pluginId)
+                                runCatching {
+                                    matchedTracksRepository.saveTrackSource(track, src, audioPlugin.pluginId)
+                                }.onFailure { error ->
+                                    if (error is CancellationException) throw error
+                                    logger.w(error) { "Failed to persist matched source for track $trackId" }
+                                }
                             }
                             resolved
                         }

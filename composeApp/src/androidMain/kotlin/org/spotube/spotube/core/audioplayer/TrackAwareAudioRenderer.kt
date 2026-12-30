@@ -68,6 +68,16 @@ internal class TrackAwareAudioRenderer(
         onOutputStream(uid)
     }
 
+    override fun onDisabled() {
+        pending.clear()
+        super.onDisabled()
+    }
+
+    override fun onReset() {
+        pending.clear()
+        super.onReset()
+    }
+
     private companion object {
         const val MAX_PENDING = 8
     }

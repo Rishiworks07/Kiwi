@@ -85,12 +85,19 @@ class ISRCProviders : KoinComponent {
         "id=$id title='$title' artists=${artists.map { it.name }} album='${album?.title}' " +
             "durationMs=$durationMs isrc=$isrcCode externalUri=$externalUri"
 
-    /** Logs the full raw body (so parse failures are diagnosable) then decodes it. */
+    /** Logs the full raw body at debug level (so parse failures remain diagnosable) then decodes it. */
     private suspend inline fun <reified T> HttpResponse.decodeLogged(provider: String): T {
         val text = bodyAsText()
-        logger.i { "[ISRC:$provider] status=${status.value} rawBody=$text" }
+        logger.d { "[ISRC:$provider] status=${status.value} rawBody=${text.take(2_000)}" }
         return lenientJson.decodeFromString<T>(text)
     }
+
+    private data class CachedIsrc(val value: String?, val expiresAtMs: Long)
+    private data class ProviderHealth(val consecutiveFailures: Int = 0, val openUntilMs: Long = 0L)
+
+    private val isrcCacheMutex = Mutex()
+    private val isrcCache = mutableMapOf<String, CachedIsrc>()
+    private val providerHealth = mutableMapOf<String, ProviderHealth>()
 
     private val ifpiTokenMutex = Mutex()
     private var ifpiSessionToken: String? = null
@@ -111,17 +118,25 @@ class ISRCProviders : KoinComponent {
         "User-Agent" to UserAgents.random()
     )
 
-    private suspend fun ifpiSessionToken(forceRefresh: Boolean = false): String? = withContext(Dispatchers.IO) {
+    private suspend fun ifpiSessionToken(
+        forceRefresh: Boolean = false,
+        failedToken: String? = null
+    ): String? = withContext(Dispatchers.IO) {
         ifpiTokenMutex.withLock {
             if (!forceRefresh && ifpiSessionToken != null) return@withLock ifpiSessionToken
+            // If another concurrent caller already replaced the failing token, reuse it directly.
+            if (forceRefresh && failedToken != null && ifpiSessionToken != null && ifpiSessionToken != failedToken) {
+                return@withLock ifpiSessionToken
+            }
 
-            logger.i { "[ISRC:ifpi] requesting session token" }
+            logger.d { "[ISRC:ifpi] requesting session token" }
             val res = client.get("https://isrc-api.soundexchange.com/api/ext/login") {
                 headers.appendAll(ifpiDefaultHeaders)
             }
 
             if (res.status.value != 200) {
-                logger.w { "[ISRC:ifpi] session login failed status=${res.status.value} body=${res.bodyAsText()}" }
+                ifpiSessionToken = null
+                logger.w { "[ISRC:ifpi] session login failed status=${res.status.value}" }
                 return@withLock null
             }
 
@@ -165,7 +180,7 @@ class ISRCProviders : KoinComponent {
         }
 
         if (res.status.value == 401 || res.status.value == 403) {
-            val refreshed = ifpiSessionToken(forceRefresh = true) ?: return@withContext null
+            val refreshed = ifpiSessionToken(forceRefresh = true, failedToken = sessonToken) ?: return@withContext null
             val retry = client.post("https://isrc-api.soundexchange.com/api/ext/recordings") {
                 contentType(ContentType.Application.Json)
                 headers {
@@ -271,25 +286,56 @@ class ISRCProviders : KoinComponent {
     }
 
     suspend fun auto(track: MetadataTrack): String? {
-        logger.i { "[ISRC:auto] start: ${track.describe()}" }
+        val now = kotlin.time.Clock.System.now().toEpochMilliseconds()
+        val cacheKey = "${track.id}|${track.title.lowercase().trim()}|${track.artists.firstOrNull()?.name?.lowercase()?.trim().orEmpty()}"
+        isrcCacheMutex.withLock {
+            val cached = isrcCache[cacheKey]
+            if (cached != null && cached.expiresAtMs > now) return cached.value
+        }
+
         val providers = listOf<Pair<String, suspend (MetadataTrack) -> String?>>(
             "soundplate" to ::soundplate,
             "ifpi" to ::ifpi,
             "musicGateway" to ::musicGateway)
         for ((name, provider) in providers) {
+            val circuitOpen = isrcCacheMutex.withLock {
+                (providerHealth[name]?.openUntilMs ?: 0L) > now
+            }
+            if (circuitOpen) {
+                logger.d { "[ISRC:auto] skipping $name (cooldown active)" }
+                continue
+            }
             val result = runCatching { provider(track) }
-            result.exceptionOrNull()?.let {
-                if (it is kotlinx.coroutines.CancellationException) throw it
-                logger.w(it) { "[ISRC:auto] provider $name threw" }
+            val err = result.exceptionOrNull()
+            if (err is kotlinx.coroutines.CancellationException) throw err
+            if (err != null) {
+                logger.w(err) { "[ISRC:auto] provider $name threw" }
+                isrcCacheMutex.withLock {
+                    val failures = (providerHealth[name]?.consecutiveFailures ?: 0) + 1
+                    providerHealth[name] = ProviderHealth(
+                        consecutiveFailures = failures,
+                        openUntilMs = if (failures >= 3) now + 300_000L else 0L
+                    )
+                }
+                continue
+            }
+            isrcCacheMutex.withLock {
+                providerHealth[name] = ProviderHealth()
             }
             val isrc = result.getOrNull()
-            logger.i { "[ISRC:auto] provider $name -> $isrc" }
+            logger.d { "[ISRC:auto] provider $name -> $isrc" }
             if (isrc != null) {
-                logger.i { "[ISRC:auto] using isrc=$isrc from $name" }
+                isrcCacheMutex.withLock {
+                    isrcCache[cacheKey] = CachedIsrc(isrc, now + 6L * 3_600_000L)
+                    while (isrcCache.size > 256) isrcCache.remove(isrcCache.entries.first().key)
+                }
                 return isrc
             }
         }
-        logger.w { "[ISRC:auto] no provider produced an ISRC" }
+        isrcCacheMutex.withLock {
+            isrcCache[cacheKey] = CachedIsrc(null, now + 1_800_000L)
+            while (isrcCache.size > 256) isrcCache.remove(isrcCache.entries.first().key)
+        }
         return null
     }
 }

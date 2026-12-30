@@ -139,7 +139,7 @@ class DeviceAudioPlayerQueue(
                 Triple(currentMedia, playlist, loopState)
             }.collect { (currentMedia, playlist, loopState) ->
                 if (currentMedia == null || playlist.isEmpty()) return@collect
-                if (loopState == LoopState.ALL) return@collect
+                if (loopState == LoopState.ALL || loopState == LoopState.ONE) return@collect
 
                 val currentIndex = playlist.indexOfFirst { it.url == currentMedia.url }
                 if (currentIndex < 0) return@collect
@@ -192,8 +192,10 @@ class DeviceAudioPlayerQueue(
             queueMutex.withLock {
                 resetErrorRecoveryState()
                 updateCollectionContext(collectionEntry)
-                audioPlayer.load(mediaItems, autoPlay, normalizedStartPosition)
+                // Update entry metadata BEFORE notifying the native player so StreamProxy never
+                // sees stale/fallback LocalTrack entries and wrongly rejects a new track with 499/404.
                 entryByMediaUrl.value = entriesByUrl(resolved)
+                audioPlayer.load(mediaItems, autoPlay, normalizedStartPosition)
                 persistQueueStateIfReady()
             }
         }
@@ -385,6 +387,8 @@ class DeviceAudioPlayerQueue(
 
     @Volatile
     private var lastRetriedUrl: String? = null
+    @Volatile
+    private var lastRetryStartedAt: kotlin.time.TimeMark? = null
 
     @Volatile
     private var consecutiveErrorSkips = 0
@@ -395,6 +399,7 @@ class DeviceAudioPlayerQueue(
 
     private fun resetErrorRecoveryState() {
         lastRetriedUrl = null
+        lastRetryStartedAt = null
         consecutiveErrorSkips = 0
     }
 
@@ -469,9 +474,20 @@ class DeviceAudioPlayerQueue(
             logger.w(error) { "Playback error on '${current.title}'; retrying once" }
             if (errorRetryDelay > Duration.ZERO) delay(errorRetryDelay)
             if (endlessPlaybackSuppressed || audioPlayer.currentMediaItemFlow.value?.url != current.url) return
+            // Remember when the retry actually began so stale buffered errors emitted during the
+            // wait window cannot immediately skip the track before the retry attempt even runs.
+            if (errorRetryDelay > Duration.ZERO) {
+                lastRetryStartedAt = kotlin.time.TimeSource.Monotonic.markNow()
+            }
             resumeAtIndex(currentIndex, autoPlay = true)
             return
         }
+        val started = lastRetryStartedAt
+        if (started != null && started.elapsedNow() < 50.milliseconds) {
+            logger.d { "Ignoring stale buffered error for '${current.title}' emitted before retry started" }
+            return
+        }
+        lastRetryStartedAt = null
 
         lastRetriedUrl = null
         // Never silently swap a single-track manual search play for random endless radio.

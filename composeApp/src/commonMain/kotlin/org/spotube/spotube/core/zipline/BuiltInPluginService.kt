@@ -31,9 +31,12 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.IO
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import org.koin.core.component.KoinComponent
 import kotlin.reflect.KClass
 
@@ -43,12 +46,11 @@ class BuiltInPluginService(
     override val pluginId: String = pluginInfo.id
     private val loggedInStateFlow = MutableStateFlow(false)
     override val loggedInFlow = loggedInStateFlow.asStateFlow()
+    private val lifecycleMutex = Mutex()
     val servicesRegistry = mutableMapOf<KClass<*>, ZiplineService>()
 
-//    val webViewController: WebViewController by inject()
-//    val persistedStorage by lazy { RealPersistedStorageAPI(pluginInfo) }
-
-    val scope = CoroutineScope(Dispatchers.IO + SupervisorJob())
+    var scope = CoroutineScope(Dispatchers.IO + SupervisorJob())
+        private set
 
     private fun runLogInFlowObservers() = scope.launch {
         val coreAPI = servicesRegistry[CoreAPI::class] as CoreAPI?
@@ -57,7 +59,9 @@ class BuiltInPluginService(
         }
     }
 
-    override suspend fun start() {
+    override suspend fun start() = lifecycleMutex.withLock {
+        if (servicesRegistry.isNotEmpty()) return@withLock
+        scope = CoroutineScope(Dispatchers.IO + SupervisorJob())
         when (pluginInfo.id) {
             NEWPIPE_YOUTUBE_BUILT_IN_PLUGIN.id -> {
                 servicesRegistry[CoreAPI::class] = RealCoreAPI()
@@ -72,16 +76,18 @@ class BuiltInPluginService(
         runLogInFlowObservers()
     }
 
-    override suspend fun stop() {
+    override suspend fun stop() = lifecycleMutex.withLock {
+        scope.cancel()
         for (service in servicesRegistry.values) {
             service.close()
         }
         servicesRegistry.clear()
+        loggedInStateFlow.value = false
     }
 
     override suspend fun <T> use(block: suspend PluginServiceScope.() -> T): T {
-        //Since built-in plugins don't require any special setup, we can just execute the block with an empty scope
-        return block(PluginServiceScope(servicesRegistry))
+        val snapshot = lifecycleMutex.withLock { servicesRegistry.toMap() }
+        return block(PluginServiceScope(snapshot))
     }
 
 }
