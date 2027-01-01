@@ -26,15 +26,22 @@ import org.spotube.plugin_interfaces.plugin_apis.metadata.common.PaginationResul
 import org.spotube.plugin_interfaces.plugin_apis.metadata.common.PaginationStrategy
 import org.spotube.spotube.core.di.injectLogger
 import org.spotube.spotube.modules.plugin.PluginManager
+import org.spotube.spotube.modules.podcast.PodcastRepository
+import org.spotube.spotube.modules.podcast.deduplicatePodcastShows
+import org.spotube.spotube.modules.settings.UserSettingsSource
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import org.koin.core.component.KoinComponent
 import org.spotube.spotube.core.i18n.getString
@@ -78,15 +85,27 @@ sealed interface HomeScreenState {
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class HomeScreenViewModel(
-    private val repository: HomeScreenRepository, private val pluginManager: PluginManager
+    private val repository: HomeScreenRepository,
+    private val pluginManager: PluginManager,
+    private val podcastRepository: PodcastRepository,
+    private val userSettingsSource: UserSettingsSource,
 ) : ViewModel(), KoinComponent {
     private val logger by injectLogger<HomeScreenViewModel>()
 
     private val state = MutableStateFlow<HomeScreenState>(HomeScreenState.Loading)
     val uiState = state.asStateFlow()
+    private val _podcastsState = MutableStateFlow(HomePodcastsState())
+    val podcastsState: StateFlow<HomePodcastsState> = _podcastsState.asStateFlow()
     private var genreJob: Job? = null
+    private var topPodcastsJob: Job? = null
+    private var podcastCategoriesJob: Job? = null
 
     init {
+        viewModelScope.launch {
+            podcastRepository.subscriptionsFlow.collect { shows ->
+                _podcastsState.update { it.copy(subscribed = deduplicatePodcastShows(shows)) }
+            }
+        }
         viewModelScope.launch {
             pluginManager.selectedMetadataPlugin
                 .filterNotNull()
@@ -97,17 +116,81 @@ class HomeScreenViewModel(
         }
     }
 
+    private fun currentCountryCode(): String = userSettingsSource.userSettings.value.country.code
+
+    private fun loadTopPodcasts(force: Boolean = false) {
+        if (!force && _podcastsState.value.topShows.isNotEmpty()) return
+        if (topPodcastsJob?.isActive == true) return
+        val country = currentCountryCode()
+        topPodcastsJob = viewModelScope.launch {
+            val result = podcastRepository.search(query = "podcast", countryCode = country, limit = 12)
+            result.onSuccess { shows ->
+                _podcastsState.update { it.copy(topShows = shows) }
+            }.onFailure { err ->
+                logger.d { "Failed to load top podcasts for Home: ${err.message}" }
+            }
+        }
+    }
+
+    private fun loadPodcastCategories(force: Boolean = false) {
+        val current = _podcastsState.value
+        if (!force && current.hasLoadedCategories && current.categorySections.isNotEmpty()) return
+        if (podcastCategoriesJob?.isActive == true) return
+        val country = currentCountryCode()
+        _podcastsState.update { it.copy(isLoadingCategories = true, hasError = false) }
+        podcastCategoriesJob = viewModelScope.launch {
+            val sections = coroutineScope {
+                HOME_PODCAST_CATEGORIES.map { category ->
+                    async {
+                        val shows = podcastRepository.search(
+                            query = category.query,
+                            countryCode = country,
+                            limit = 12,
+                        ).getOrNull().orEmpty()
+                        if (shows.isEmpty()) null
+                        else HomePodcastSection(
+                            id = category.id,
+                            title = category.title,
+                            shows = shows,
+                        )
+                    }
+                }.awaitAll().filterNotNull()
+            }
+            val topShows = sections.firstOrNull { it.id == "popular" }?.shows
+                ?: _podcastsState.value.topShows
+            _podcastsState.update {
+                it.copy(
+                    topShows = topShows,
+                    categorySections = sections,
+                    isLoadingCategories = false,
+                    hasLoadedCategories = true,
+                    hasError = sections.isEmpty() && it.subscribed.isEmpty(),
+                )
+            }
+        }
+    }
+
+    fun retryPodcasts() {
+        loadPodcastCategories(force = true)
+    }
+
     private suspend fun loadInitialData() = runCatching {
         state.value = HomeScreenState.Loading
         val featuredItems = repository.featuredItems() ?: emptyList()
-        val genres = repository.genres() ?: emptyList()
-        val firstGenreId = genres.firstOrNull()?.id
+        val genres = sanitizeHomeGenres(repository.genres() ?: emptyList())
+        val firstGenre = genres.firstOrNull()
+        val firstGenreId = firstGenre?.id
         val browseSections = mutableMapOf<String, List<MetadataBrowseSection>?>()
         val paginationStrategies = mutableMapOf<String, PaginationStrategy?>()
-        if (firstGenreId != null) {
-            val result = repository.list(firstGenreId)
-            browseSections[firstGenreId] = result?.items ?: emptyList()
-            paginationStrategies[firstGenreId] = result?.nextPagination
+        if (firstGenre != null && firstGenreId != null) {
+            if (isPodcastGenre(firstGenre)) {
+                browseSections[firstGenreId] = emptyList()
+                loadPodcastCategories()
+            } else {
+                val result = repository.list(firstGenreId)
+                browseSections[firstGenreId] = filterNonEmptySections(result?.items)
+                paginationStrategies[firstGenreId] = result?.nextPagination
+            }
         }
         state.value = HomeScreenState.Data.Loaded(
             featuredItems = featuredItems,
@@ -115,6 +198,7 @@ class HomeScreenViewModel(
             selectedGenreId = firstGenreId,
             browseSections = browseSections,
             paginationStrategies = paginationStrategies)
+        loadTopPodcasts()
     }.onFailure { e ->
         if (e is CancellationException) throw e
         logger.e(e) { "Failed to load home screen data" }
@@ -128,6 +212,11 @@ class HomeScreenViewModel(
                 is HomeScreenState.Data.Loaded -> currentState.copy(selectedGenreId = genreId)
                 is HomeScreenState.Data.LoadingMore -> currentState.copy(selectedGenreId = genreId)
             }
+            val selectedGenre = currentState.genres.firstOrNull { it.id == genreId }
+            if (selectedGenre != null && isPodcastGenre(selectedGenre)) {
+                loadPodcastCategories()
+                return
+            }
             if (currentState.browseSections[genreId] == null) {
                 genreJob?.cancel()
                 genreJob = viewModelScope.launch {
@@ -139,7 +228,7 @@ class HomeScreenViewModel(
                                 featuredItems = current.featuredItems,
                                 genres = current.genres,
                                 selectedGenreId = genreId,
-                                browseSections = current.browseSections + (genreId to (result?.items ?: emptyList())),
+                                browseSections = current.browseSections + (genreId to filterNonEmptySections(result?.items)),
                                 paginationStrategies = current.paginationStrategies + (genreId to result?.nextPagination)
                             )
                         }
@@ -167,6 +256,8 @@ class HomeScreenViewModel(
         val currentState = state.value
         if (currentState !is HomeScreenState.Data.Loaded) return
         val genreId = currentState.selectedGenreId ?: return
+        val selectedGenre = currentState.genres.firstOrNull { it.id == genreId }
+        if (selectedGenre != null && isPodcastGenre(selectedGenre)) return
         val pagination = currentState.paginationStrategies[genreId] ?: return
         state.value = currentState.toLoadingMore()
         try {
@@ -177,7 +268,7 @@ class HomeScreenViewModel(
                 featuredItems = latest.featuredItems,
                 genres = latest.genres,
                 selectedGenreId = latest.selectedGenreId,
-                browseSections = latest.browseSections + (genreId to (existingSections + (result?.items ?: emptyList()))),
+                browseSections = latest.browseSections + (genreId to (existingSections + filterNonEmptySections(result?.items))),
                 paginationStrategies = latest.paginationStrategies + (genreId to result?.nextPagination)
             )
         } catch (e: CancellationException) {
@@ -198,6 +289,14 @@ class HomeScreenViewModel(
     fun refresh() {
         viewModelScope.launch {
             repository.invalidateCaches()
+            _podcastsState.update {
+                it.copy(
+                    topShows = emptyList(),
+                    categorySections = emptyList(),
+                    hasLoadedCategories = false,
+                    hasError = false,
+                )
+            }
             loadInitialData()
         }
     }

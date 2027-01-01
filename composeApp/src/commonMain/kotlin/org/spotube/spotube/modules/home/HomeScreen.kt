@@ -113,6 +113,8 @@ import org.spotube.spotube.core.ui.misc.SkeletonTree
 import org.spotube.spotube.core.ui.misc.cleanDisplayText
 import org.spotube.spotube.core.navigation.NavigationCommands
 import org.spotube.spotube.core.navigation.Routes
+import org.spotube.spotube.modules.podcast.PodcastShow
+import org.spotube.spotube.modules.podcast.PodcastShowCard
 import org.spotube.spotube.modules.shell.ConnectStatusBanner
 import org.spotube.spotube.modules.update.AppUpdateBanner
 import org.spotube.spotube.modules.update.AppUpdateDialog
@@ -160,6 +162,7 @@ fun HomeScreen(viewModel: HomeScreenViewModel) {
     // top-bar actions whenever the sidebar is absent so Medium-width screens don't lose them (#3273).
     val isSmallScreen = currentWindowWidthBreakpoint() isBelow WindowBreakpoints.Expanded
     val state by viewModel.uiState.collectAsStateWithLifecycle()
+    val podcastsState by viewModel.podcastsState.collectAsStateWithLifecycle()
     val listState = rememberLazyListState()
 
     val selectedGenreId = when (val s = state) {
@@ -296,7 +299,9 @@ fun HomeScreen(viewModel: HomeScreenViewModel) {
                 HomeContent(
                     listState = listState,
                     state = state,
+                    podcastsState = podcastsState,
                     onRetry = { viewModel.refresh() },
+                    onRetryPodcasts = { viewModel.retryPodcasts() },
                     onGenreSelected = { viewModel.selectGenre(it) })
             } else {
                 MillenniumPullToRefreshBox(
@@ -309,7 +314,9 @@ fun HomeScreen(viewModel: HomeScreenViewModel) {
                     HomeContent(
                         listState = listState,
                         state = state,
+                        podcastsState = podcastsState,
                         onRetry = { viewModel.refresh() },
+                        onRetryPodcasts = { viewModel.retryPodcasts() },
                         onGenreSelected = { viewModel.selectGenre(it) })
                 }
             }
@@ -327,10 +334,23 @@ fun HomeScreen(viewModel: HomeScreenViewModel) {
 private fun HomeContent(
     listState: androidx.compose.foundation.lazy.LazyListState,
     state: HomeScreenState,
+    podcastsState: HomePodcastsState,
     onRetry: () -> Unit,
+    onRetryPodcasts: () -> Unit,
     onGenreSelected: (String) -> Unit
 ) {
     val shellBottomInset = LocalAppShellBottomInset.current
+    val navigationCommands = koinInject<NavigationCommands>()
+    val openPodcastShow: (PodcastShow) -> Unit = { show ->
+        navigationCommands.navigateTo(
+            Routes.PodcastShow(
+                feedUrl = show.feedUrl,
+                title = show.title,
+                artworkUrl = show.artworkUrl,
+                author = show.author,
+            )
+        )
+    }
     val screen = AppComponents.slot(ScreensSlots.ScreenRoot)[AppState.Default]
     val contentPadding = remember(shellBottomInset, screen) {
         PaddingValues(top = screen.topPadding, bottom = screen.bottomPadding + shellBottomInset)
@@ -406,9 +426,70 @@ private fun HomeContent(
                     }
                 }
 
+                val selectedGenreIndex = state.genres.indexOfFirst { it.id == state.selectedGenreId }
+                val selectedGenre = state.genres.getOrNull(selectedGenreIndex)
+                val isPodcastTab = selectedGenre != null && isPodcastGenre(selectedGenre)
+                val isAllTab = selectedGenre != null && !isPodcastTab && isAllHomeGenre(selectedGenre, selectedGenreIndex)
                 val currentSections = state.selectedGenreId?.let { state.browseSections[it] }
+                    ?.let(::filterNonEmptySections)
 
-                if (currentSections == null) {
+                if (isPodcastTab) {
+                    if (podcastsState.subscribed.isNotEmpty()) {
+                        item(key = "home_podcasts_subscribed") {
+                            HomePodcastSectionRow(
+                                title = "Your podcasts",
+                                shows = podcastsState.subscribed,
+                                spotlightStyle = true,
+                                onShowClick = openPodcastShow,
+                            )
+                        }
+                    }
+                    if (podcastsState.isLoadingCategories && podcastsState.categorySections.isEmpty()) {
+                        item(key = "home_podcasts_skeleton") {
+                            SkeletonTree(true) {
+                                Column(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                                ) {
+                                    repeat(2) {
+                                        LazyRow(
+                                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                            contentPadding = PaddingValues(horizontal = 16.dp)
+                                        ) {
+                                            items(4) {
+                                                PlayableCard(
+                                                    title = "Podcast Show",
+                                                    subtitle = "Host",
+                                                    imageURL = "https://placehold.co/300x300"
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    } else if (podcastsState.hasError && podcastsState.categorySections.isEmpty() && podcastsState.subscribed.isEmpty()) {
+                        item(key = "home_podcasts_error") {
+                            ErrorDisplay(
+                                errorMessage = stringResource(Res.string.podcasts_search_error),
+                                onRetry = onRetryPodcasts,
+                            )
+                        }
+                    } else {
+                        itemsIndexed(
+                            items = podcastsState.categorySections,
+                            key = { _, section -> "home_podcast_cat_${section.id}" }
+                        ) { index, section ->
+                            HomePodcastSectionRow(
+                                title = section.title,
+                                subtitle = section.subtitle,
+                                shows = section.shows,
+                                spotlightStyle = index == 0 && podcastsState.subscribed.isEmpty(),
+                                onShowClick = openPodcastShow,
+                            )
+                        }
+                    }
+                } else if (currentSections == null) {
                     item {
                         SkeletonTree(true) {
                             Column(
@@ -437,7 +518,15 @@ private fun HomeContent(
                         }
                     }
                 } else {
-                    itemsIndexed(currentSections) { index, section ->
+                    val podcastInsertAfter = if (isAllTab && (podcastsState.subscribed.isNotEmpty() || podcastsState.topShows.isNotEmpty())) {
+                        minOf(2, currentSections.size)
+                    } else {
+                        -1
+                    }
+                    val firstHalf = if (podcastInsertAfter >= 0) currentSections.take(podcastInsertAfter) else currentSections
+                    val secondHalf = if (podcastInsertAfter >= 0) currentSections.drop(podcastInsertAfter) else emptyList()
+
+                    itemsIndexed(firstHalf) { index, section ->
                         HomeSection(
                             title = section.title,
                             subtitle = section.description,
@@ -445,9 +534,37 @@ private fun HomeContent(
                             spotlightStyle = index == 0
                         )
                     }
+                    if (podcastInsertAfter >= 0) {
+                        if (podcastsState.subscribed.isNotEmpty()) {
+                            item(key = "home_all_podcasts_subscribed") {
+                                HomePodcastSectionRow(
+                                    title = "Your podcasts",
+                                    shows = podcastsState.subscribed,
+                                    onShowClick = openPodcastShow,
+                                )
+                            }
+                        }
+                        if (podcastsState.topShows.isNotEmpty()) {
+                            item(key = "home_all_podcasts_top") {
+                                HomePodcastSectionRow(
+                                    title = "Popular podcasts",
+                                    shows = podcastsState.topShows,
+                                    onShowClick = openPodcastShow,
+                                )
+                            }
+                        }
+                    }
+                    itemsIndexed(secondHalf) { index, section ->
+                        HomeSection(
+                            title = section.title,
+                            subtitle = section.description,
+                            items = section.items,
+                            spotlightStyle = false
+                        )
+                    }
                 }
 
-                if (state is HomeScreenState.Data.LoadingMore) {
+                if (!isPodcastTab && state is HomeScreenState.Data.LoadingMore) {
                     item {
                         SkeletonTree(true) {
                             Column(
@@ -483,6 +600,61 @@ private fun HomeContent(
 }
 
 @Composable
+private fun HomePodcastSectionRow(
+    title: String,
+    shows: List<PodcastShow>,
+    onShowClick: (PodcastShow) -> Unit,
+    subtitle: String? = null,
+    spotlightStyle: Boolean = false,
+    modifier: Modifier = Modifier,
+) {
+    if (shows.isEmpty()) return
+    val rowState = rememberLazyListState()
+    val header = AppComponents.slot(ScreensSlots.SectionHeader)[AppState.Default]
+
+    Column(
+        modifier = modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(header.spacing)
+    ) {
+        val cleanedSubtitle = subtitle?.let(::cleanDisplayText)?.takeIf { it.isNotEmpty() }
+        if (cleanedSubtitle != null) Text(
+            text = cleanedSubtitle.uppercase(),
+            style = header.subtitleStyle.copy(
+                color = AppTheme.colors.primary,
+                fontWeight = FontWeight.SemiBold,
+                letterSpacing = 0.06.em
+            ),
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.padding(horizontal = header.horizontalPadding)
+        )
+        Text(
+            text = title,
+            style = header.titleStyle.copy(
+                fontWeight = FontWeight.Bold,
+                color = if (spotlightStyle) AppTheme.colors.primary else AppTheme.colors.onSurface
+            ),
+            modifier = Modifier.padding(horizontal = header.horizontalPadding).offset(y = header.titleOffset)
+        )
+
+        LazyRow(
+            state = rowState,
+            modifier = Modifier.dragScrollable(rowState),
+            contentPadding = PaddingValues(horizontal = header.horizontalPadding),
+            horizontalArrangement = Arrangement.spacedBy(header.itemSpacing),
+            verticalAlignment = Alignment.Top
+        ) {
+            items(shows, key = { it.feedUrl }) { show ->
+                PodcastShowCard(
+                    show = show,
+                    onClick = { onShowClick(show) },
+                )
+            }
+        }
+    }
+}
+
+@Composable
 private fun HomeSection(
     title: String,
     subtitle: String? = null,
@@ -490,6 +662,7 @@ private fun HomeSection(
     spotlightStyle: Boolean = false,
     modifier: Modifier = Modifier
 ) {
+    if (items.isEmpty()) return
     val rowState = rememberLazyListState()
     val header = AppComponents.slot(ScreensSlots.SectionHeader)[AppState.Default]
 

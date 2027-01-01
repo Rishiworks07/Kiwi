@@ -89,16 +89,23 @@ class PodcastRepository(
         mutate { list -> list.filterNot { it.feedUrl == normalized } }
     }
 
-    suspend fun search(query: String): Result<List<PodcastShow>> {
+    suspend fun search(
+        query: String,
+        countryCode: String? = null,
+        limit: Int = SEARCH_LIMIT,
+    ): Result<List<PodcastShow>> {
         val trimmed = query.trim()
         if (trimmed.isEmpty()) return Result.success(emptyList())
+        val normalizedCountry = countryCode?.trim()?.lowercase()?.takeIf { it.length == 2 }
+        val safeLimit = limit.coerceIn(1, 50)
         return try {
             val response = httpClientFactory.default.get(ITUNES_SEARCH_URL) {
                 header(HttpHeaders.UserAgent, PODCAST_USER_AGENT)
                 header(HttpHeaders.Accept, "application/json")
                 parameter("media", "podcast")
                 parameter("entity", "podcast")
-                parameter("limit", SEARCH_LIMIT)
+                if (normalizedCountry != null) parameter("country", normalizedCountry)
+                parameter("limit", safeLimit)
                 parameter("term", trimmed)
             }
             if (!response.status.isSuccess()) {
